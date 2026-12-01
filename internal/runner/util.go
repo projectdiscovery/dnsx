@@ -74,10 +74,14 @@ func asnLookupTargets(input string, a, aaaa []string) []string {
 	targets := make([]string, 0, len(a)+len(aaaa)+1)
 	seen := make(map[string]struct{}, cap(targets))
 	add := func(ip string) {
-		if _, ok := seen[ip]; ok {
+		key := ip
+		if parsed := net.ParseIP(ip); parsed != nil {
+			key = parsed.String()
+		}
+		if _, ok := seen[key]; ok {
 			return
 		}
-		seen[ip] = struct{}{}
+		seen[key] = struct{}{}
 		targets = append(targets, ip)
 	}
 	if iputil.IsIP(input) {
