@@ -122,12 +122,14 @@ func (r *Runner) filterWildcardDomain() error {
 			return nil
 		}
 
-		for _, address := range dnsdata.A {
-			if _, ok := ipDomain[address]; !ok {
-				ipDomain[address] = make(map[string]struct{})
-				listIPs = append(listIPs, address)
+		for _, addresses := range [][]string{dnsdata.A, dnsdata.AAAA} {
+			for _, address := range addresses {
+				if _, ok := ipDomain[address]; !ok {
+					ipDomain[address] = make(map[string]struct{})
+					listIPs = append(listIPs, address)
+				}
+				ipDomain[address][string(k)] = struct{}{}
 			}
-			ipDomain[address][string(k)] = struct{}{}
 		}
 
 		return nil

@@ -37,9 +37,25 @@ func TestRunner_wildcardDomainFiltering(t *testing.T) {
 		"example.com",
 		"keep.example.com",
 		"shared.example.net",
+		"keepv6.example.org",
+		"v6wild1.example.org",
+		"v6wild2.example.org",
 	}, results)
 	require.NotContains(t, results, "wild1.example.com")
 	require.NotContains(t, results, "wild2.example.com")
+}
+
+func TestRunner_wildcardDomainFilteringAAAAOnlyHosts(t *testing.T) {
+	resolver, shutdown := startWildcardTestDNSServer(t)
+	defer shutdown()
+
+	results := runWildcardTestRunnerLinesWithResolver(t, resolver, []string{
+		"keepv6.example.org",
+		"v6wild1.example.org",
+		"v6wild2.example.org",
+	}, &Options{WildcardDomain: "example.org", A: false, AAAA: true})
+
+	require.ElementsMatch(t, []string{"keepv6.example.org"}, results)
 }
 
 func TestRunner_wildcardDomainFilteringNormalizesInput(t *testing.T) {
@@ -48,6 +64,9 @@ func TestRunner_wildcardDomainFilteringNormalizesInput(t *testing.T) {
 		"example.com",
 		"keep.example.com",
 		"shared.example.net",
+		"keepv6.example.org",
+		"v6wild1.example.org",
+		"v6wild2.example.org",
 	}, results)
 	require.NotContains(t, results, "wild1.example.com")
 	require.NotContains(t, results, "wild2.example.com")

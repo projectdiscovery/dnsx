@@ -1156,11 +1156,17 @@ func (r *Runner) wildcardWorker() {
 		if err != nil {
 			continue
 		}
-		aAnswers := dnsDataAAnswers(dnsdata)
 		r.ensureWildcardRoot(job.root)
-		matched, _ := r.wildcardAResolver.LookupHost(job.host, aAnswers)
-		if matched {
-			_ = r.wildcards.Set(job.host, struct{}{})
+		if aAnswers := dnsDataAAnswers(dnsdata); len(aAnswers) > 0 {
+			if matched, _ := r.wildcardAResolver.LookupHost(job.host, aAnswers); matched {
+				_ = r.wildcards.Set(job.host, struct{}{})
+				continue
+			}
+		}
+		if aaaaAnswers := dnsDataAAAAAnswers(dnsdata); len(aaaaAnswers) > 0 {
+			if matched, _ := r.wildcardAAAAResolver.LookupHost(job.host, aaaaAnswers); matched {
+				_ = r.wildcards.Set(job.host, struct{}{})
+			}
 		}
 	}
 }
