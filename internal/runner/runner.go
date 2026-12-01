@@ -776,6 +776,8 @@ func (r *Runner) worker() {
 	for domain := range r.workerchan {
 		if isURL(domain) {
 			domain = extractDomain(domain)
+		} else {
+			domain = normalizeHost(domain)
 		}
 		r.limiter.Take()
 		dnsData := dnsx.ResponseData{}

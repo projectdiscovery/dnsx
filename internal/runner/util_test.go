@@ -1,0 +1,35 @@
+package runner
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// TestNormalizeHost covers input lines that carry a port or path suffix,
+// as printed by tools like naabu (host:port). The DNS lookup must run
+// against the bare host.
+func TestNormalizeHost(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{"plain host is unchanged", "example.com", "example.com"},
+		{"subdomain is unchanged", "sub.example.com", "sub.example.com"},
+		{"host with port", "example.com:443", "example.com"},
+		{"host with path", "example.com/login", "example.com"},
+		{"host with port and path", "example.com:443/login", "example.com"},
+		{"host with empty port", "example.com:", "example.com"},
+		{"ipv4 with port", "1.2.3.4:53", "1.2.3.4"},
+		{"plain ipv4 is unchanged", "1.2.3.4", "1.2.3.4"},
+		{"bare ipv6 literal is unchanged", "2001:db8::1", "2001:db8::1"},
+		{"bracketed ipv6 with port", "[2001:db8::1]:443", "2001:db8::1"},
+		{"trailing slash only", "example.com/", "example.com"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.expected, normalizeHost(tt.input))
+		})
+	}
+}
