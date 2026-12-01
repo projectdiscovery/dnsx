@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -48,6 +49,29 @@ func extractDomain(URL string) string {
 	}
 
 	return u.Hostname()
+}
+
+// normalizeHost reduces an input item to the bare host to resolve. Input
+// lines produced by other tools often carry a port and/or path suffix
+// (e.g. naabu prints "host:port"), which the resolver cannot answer for.
+// Bare IPv6 literals (which contain no port) are returned unchanged.
+func normalizeHost(item string) string {
+	// Drop any path component.
+	if i := strings.IndexByte(item, '/'); i >= 0 {
+		item = item[:i]
+	}
+	// Drop any port. SplitHostPort handles the bracketed IPv6 form; a bare
+	// IPv6 literal makes it fail, in which case the input is kept as is.
+	if host, _, err := net.SplitHostPort(item); err == nil {
+		item = host
+	} else if strings.Count(item, ":") == 1 {
+		// "host:" with an empty port section.
+		item, _, _ = strings.Cut(item, ":")
+	}
+	// Unwrap a bracketed IPv6 literal.
+	item = strings.TrimPrefix(item, "[")
+	item = strings.TrimSuffix(item, "]")
+	return item
 }
 
 func prepareResolver(resolver string) string {

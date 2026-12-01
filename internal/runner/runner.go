@@ -521,6 +521,11 @@ func streamIPNets(cidrs []*net.IPNet) chan string {
 // addHostToHMap inserts a single host into the hybrid map, deduplicating, and
 // reports whether it was newly added (used to count the exact number of targets).
 func (r *Runner) addHostToHMap(host string) (added bool) {
+	// inputs that resolve to the same host (host:80, host:443, host/path) must
+	// count and be queried once, so dedupe on the normalized form
+	if !isURL(host) {
+		host = normalizeHost(host)
+	}
 	if _, ok := r.hm.Get(host); ok {
 		return false
 	}
@@ -776,6 +781,8 @@ func (r *Runner) worker() {
 	for domain := range r.workerchan {
 		if isURL(domain) {
 			domain = extractDomain(domain)
+		} else {
+			domain = normalizeHost(domain)
 		}
 		r.limiter.Take()
 		dnsData := dnsx.ResponseData{}
