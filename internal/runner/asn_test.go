@@ -18,6 +18,7 @@ func TestASNLookupTargets(t *testing.T) {
 		{"ip input already in A records", "1.1.1.1", []string{"1.1.1.1"}, nil, []string{"1.1.1.1"}},
 		{"ipv6 only host", "example.com", nil, []string{"2606:4700::1111"}, []string{"2606:4700::1111"}},
 		{"a and aaaa", "example.com", []string{"93.184.216.34", "93.184.216.34"}, []string{"2606:2800::1"}, []string{"93.184.216.34", "2606:2800::1"}},
+		{"equivalent ipv6 spellings", "example.com", nil, []string{"2606:4700::1111", "2606:4700:0:0:0:0:0:1111"}, []string{"2606:4700::1111"}},
 		{"no addresses", "example.com", nil, nil, []string{}},
 	}
 	for _, tt := range tests {
