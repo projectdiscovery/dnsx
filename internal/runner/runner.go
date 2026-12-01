@@ -866,17 +866,12 @@ func (r *Runner) worker() {
 		}
 		if r.options.ASN {
 			results := []*asnmap.Response{}
-			ips := dnsData.A
-			if ips == nil {
+			ips := asnLookupTargets(domain, dnsData.A, dnsData.AAAA)
+			if len(ips) == 0 {
 				ips, _ = r.dnsx.Lookup(domain)
 			}
 			for _, ip := range ips {
 				if data, err := asnmap.DefaultClient.GetData(ip); err == nil {
-					results = append(results, data...)
-				}
-			}
-			if iputil.IsIP(domain) {
-				if data, err := asnmap.DefaultClient.GetData(domain); err == nil {
 					results = append(results, data...)
 				}
 			}
@@ -887,9 +882,7 @@ func (r *Runner) worker() {
 					AsName:    results[0].Org,
 					AsCountry: results[0].Country,
 				}
-				for _, cidr := range cidrs {
-					dnsData.ASN.AsRange = append(dnsData.ASN.AsRange, cidr.String())
-				}
+				dnsData.ASN.AsRange = uniqueCIDRs(cidrs)
 			}
 		}
 		if r.options.AutoWildcard && r.shouldAutoFilterHost(domain, dnsData.DNSData) {
