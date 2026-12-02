@@ -1077,7 +1077,13 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 	}
 
 	for _, item := range records {
-		item := strings.ToLower(item)
+		// domain-name records are case-insensitive and lowercased for
+		// consistent output, but data records like TXT are opaque,
+		// case-sensitive values (SPF, DKIM, verification tokens); ANY
+		// output can contain them too, so both are printed as-is
+		if queryType != "TXT" && queryType != "ANY" {
+			item = strings.ToLower(item)
+		}
 		if r.options.ResponseOnly {
 			r.outputchan <- fmt.Sprintf("%s%s", item, details)
 		} else if r.options.Response {
