@@ -2,11 +2,13 @@ package runner
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
 
 	fileutil "github.com/projectdiscovery/utils/file"
+	iputil "github.com/projectdiscovery/utils/ip"
 )
 
 const (
@@ -66,4 +68,44 @@ func fmtDuration(d time.Duration) string {
 	d -= m * time.Minute
 	s := d / time.Second
 	return fmt.Sprintf("%d:%02d:%02d", h, m, s)
+}
+
+func asnLookupTargets(input string, a, aaaa []string) []string {
+	targets := make([]string, 0, len(a)+len(aaaa)+1)
+	seen := make(map[string]struct{}, cap(targets))
+	add := func(ip string) {
+		key := ip
+		if parsed := net.ParseIP(ip); parsed != nil {
+			key = parsed.String()
+		}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		targets = append(targets, ip)
+	}
+	if iputil.IsIP(input) {
+		add(input)
+	}
+	for _, ip := range a {
+		add(ip)
+	}
+	for _, ip := range aaaa {
+		add(ip)
+	}
+	return targets
+}
+
+func uniqueCIDRs(cidrs []*net.IPNet) []string {
+	out := make([]string, 0, len(cidrs))
+	seen := make(map[string]struct{}, len(cidrs))
+	for _, cidr := range cidrs {
+		key := cidr.String()
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, key)
+	}
+	return out
 }
