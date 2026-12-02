@@ -567,3 +567,22 @@ func TestRunner_jsonRcodeOutputsHostsWithoutSelectedRecord(t *testing.T) {
 	require.Equal(t, "missing.example.net", result.Host)
 	require.Equal(t, "NXDOMAIN", result.StatusCode)
 }
+
+func TestOutputRecordTypePreservesCaseForDataRecords(t *testing.T) {
+	r := &Runner{
+		options:    &Options{ResponseOnly: true},
+		outputchan: make(chan string, 10),
+	}
+	// TXT values are opaque, case-sensitive data (SPF, DKIM, verification
+	// tokens) and must be printed as-is
+	r.outputRecordType("example.com", []string{"v=spf1 include:_spf.Example.COM ~all"}, "TXT", "", nil)
+	require.Equal(t, "v=spf1 include:_spf.Example.COM ~all", <-r.outputchan)
+
+	// domain-name records keep the existing lowercasing
+	r.outputRecordType("Example.COM", []string{"WWW.Example.COM"}, "CNAME", "", nil)
+	require.Equal(t, "www.example.com", <-r.outputchan)
+
+	// ANY output can carry TXT values, so it is case-preserving too
+	r.outputRecordType("example.com", []string{"v=DKIM1; k=rsa; p=ABCdef123"}, "ANY", "", nil)
+	require.Equal(t, "v=DKIM1; k=rsa; p=ABCdef123", <-r.outputchan)
+}
