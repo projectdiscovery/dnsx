@@ -52,8 +52,13 @@ func extractDomain(URL string) string {
 	return u.Hostname()
 }
 
+// prepareResolver returns the resolver with the default DNS port added, or an
+// empty string for a blank entry so callers can skip it.
 func prepareResolver(resolver string) string {
 	resolver = strings.TrimSpace(resolver)
+	if resolver == "" {
+		return ""
+	}
 	if !strings.Contains(resolver, ":") {
 		resolver += ":53"
 	}

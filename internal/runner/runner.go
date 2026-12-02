@@ -106,12 +106,16 @@ func New(options *Options) (*Runner, error) {
 				gologger.Fatal().Msgf("%s\n", err)
 			}
 			for _, rr := range rs {
-				dnsxOptions.BaseResolvers = append(dnsxOptions.BaseResolvers, prepareResolver(rr))
+				if resolver := prepareResolver(rr); resolver != "" {
+					dnsxOptions.BaseResolvers = append(dnsxOptions.BaseResolvers, resolver)
+				}
 			}
 		} else {
 			// otherwise gets comma separated ones
 			for _, rr := range strings.Split(options.Resolvers, ",") {
-				dnsxOptions.BaseResolvers = append(dnsxOptions.BaseResolvers, prepareResolver(rr))
+				if resolver := prepareResolver(rr); resolver != "" {
+					dnsxOptions.BaseResolvers = append(dnsxOptions.BaseResolvers, resolver)
+				}
 			}
 		}
 	}
