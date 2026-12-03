@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
 	"github.com/projectdiscovery/hmap/store/hybrid"
 	"github.com/projectdiscovery/retryabledns"
@@ -581,8 +582,69 @@ func TestOutputRecordTypePreservesCaseForDataRecords(t *testing.T) {
 	// domain-name records keep the existing lowercasing
 	r.outputRecordType("Example.COM", []string{"WWW.Example.COM"}, "CNAME", "", nil)
 	require.Equal(t, "www.example.com", <-r.outputchan)
+}
 
-	// ANY output can carry TXT values, so it is case-preserving too
-	r.outputRecordType("example.com", []string{"v=DKIM1; k=rsa; p=ABCdef123"}, "ANY", "", nil)
-	require.Equal(t, "v=DKIM1; k=rsa; p=ABCdef123", <-r.outputchan)
+func TestRunner_anyOutputPreservesTXTCaseAndLowercasesDomainNames(t *testing.T) {
+	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	server := &dns.Server{PacketConn: packetConn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		msg := new(dns.Msg)
+		msg.SetReply(r)
+		msg.Authoritative = true
+		name := r.Question[0].Name
+		msg.Answer = append(msg.Answer,
+			&dns.TXT{
+				Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60},
+				Txt: []string{"v=spf1 include:_spf.Example.COM ~all"},
+			},
+			&dns.MX{
+				Hdr:        dns.RR_Header{Name: name, Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 60},
+				Preference: 10,
+				Mx:         "Mail.Example.COM.",
+			},
+			&dns.NS{
+				Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 60},
+				Ns:  "NS1.Example.COM.",
+			},
+		)
+		_ = w.WriteMsg(msg)
+	})}
+	go func() {
+		_ = server.ActivateAndServe()
+	}()
+	t.Cleanup(func() {
+		_ = server.Shutdown()
+		_ = packetConn.Close()
+	})
+
+	tempDir := t.TempDir()
+	hostsFile := filepath.Join(tempDir, "hosts.txt")
+	outputFile := filepath.Join(tempDir, "output.txt")
+	require.NoError(t, os.WriteFile(hostsFile, []byte("example.com"), 0644))
+
+	options := &Options{
+		Hosts:        hostsFile,
+		OutputFile:   outputFile,
+		Resolvers:    packetConn.LocalAddr().String(),
+		Threads:      1,
+		Retries:      1,
+		Timeout:      time.Second,
+		Silent:       true,
+		NoColor:      true,
+		ANY:          true,
+		ResponseOnly: true,
+	}
+	runner, err := New(options)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, runner.Close()) })
+	require.NoError(t, runner.Run())
+
+	output, err := os.ReadFile(outputFile)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{
+		"mail.example.com",
+		"ns1.example.com",
+		"v=spf1 include:_spf.Example.COM ~all",
+	}, splitOutputLines(string(output)))
 }

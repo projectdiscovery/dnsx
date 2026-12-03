@@ -1031,17 +1031,20 @@ func (r *Runner) worker() {
 			r.outputRecordType(domain, sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA", dnsData.CDNName, dnsData.ASN)
 		}
 		if r.options.ANY {
+			// the merged list is printed under the ANY label, so normalize
+			// each record type here: TXT values stay as-is, the rest are
+			// lowercased like their per-type output
 			allParsedRecords := sliceutil.Merge(
-				dnsData.A,
-				dnsData.AAAA,
-				dnsData.CNAME,
-				dnsData.MX,
-				dnsData.PTR,
-				sliceutil.Dedupe(dnsData.GetSOARecords()),
-				dnsData.NS,
+				lowercaseRecords(dnsData.A),
+				lowercaseRecords(dnsData.AAAA),
+				lowercaseRecords(dnsData.CNAME),
+				lowercaseRecords(dnsData.MX),
+				lowercaseRecords(dnsData.PTR),
+				lowercaseRecords(sliceutil.Dedupe(dnsData.GetSOARecords())),
+				lowercaseRecords(dnsData.NS),
 				dnsData.TXT,
-				dnsData.SRV,
-				dnsData.CAA,
+				lowercaseRecords(dnsData.SRV),
+				lowercaseRecords(dnsData.CAA),
 			)
 			r.outputRecordType(domain, allParsedRecords, "ANY", dnsData.CDNName, dnsData.ASN)
 		}
@@ -1080,7 +1083,7 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 		// domain-name records are case-insensitive and lowercased for
 		// consistent output, but data records like TXT are opaque,
 		// case-sensitive values (SPF, DKIM, verification tokens); ANY
-		// output can contain them too, so both are printed as-is
+		// values are normalized per record type before they get here
 		if queryType != "TXT" && queryType != "ANY" {
 			item = strings.ToLower(item)
 		}
@@ -1094,6 +1097,14 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 			break
 		}
 	}
+}
+
+func lowercaseRecords(records []string) []string {
+	lowered := make([]string, 0, len(records))
+	for _, record := range records {
+		lowered = append(lowered, strings.ToLower(record))
+	}
+	return lowered
 }
 
 func (r *Runner) outputResponseCode(domain string, responsecode int) {
