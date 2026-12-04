@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,6 +17,9 @@ const (
 	Comma       = ","
 	NewLine     = "\n"
 )
+
+// colorCodes matches the SGR escape sequences aurora adds for colored output.
+var colorCodes = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 func linesInFile(fileName string) ([]string, error) {
 	var result []string
