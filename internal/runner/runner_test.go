@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/logrusorgru/aurora/v4"
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
 	"github.com/projectdiscovery/hmap/store/hybrid"
@@ -647,4 +648,20 @@ func TestRunner_anyOutputPreservesTXTCaseAndLowercasesDomainNames(t *testing.T) 
 		"ns1.example.com",
 		"v=spf1 include:_spf.Example.COM ~all",
 	}, splitOutputLines(string(output)))
+}
+
+func TestHandleOutputWritesFileWithoutColorCodes(t *testing.T) {
+	outputFile := filepath.Join(t.TempDir(), "output.txt")
+	r := &Runner{
+		options:    &Options{Response: true, OutputFile: outputFile},
+		aurora:     aurora.New(aurora.WithColors(true)),
+		outputchan: make(chan string, 1),
+	}
+	r.outputRecordType("example.com", []string{"192.0.2.1"}, "A", "", nil)
+	close(r.outputchan)
+	require.NoError(t, r.HandleOutput())
+
+	output, err := os.ReadFile(outputFile)
+	require.NoError(t, err)
+	require.Equal(t, "example.com [A] [192.0.2.1] \n", string(output))
 }
