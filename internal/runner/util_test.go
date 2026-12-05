@@ -28,6 +28,11 @@ func TestNormalizeHost(t *testing.T) {
 		{"trailing slash only", "example.com/", "example.com"},
 		{"rfc 2317 classless reverse name", "1.0/25.2.0.192.in-addr.arpa", "1.0/25.2.0.192.in-addr.arpa"},
 		{"rfc 2317 name with trailing dot", "1.0/25.2.0.192.in-addr.arpa.", "1.0/25.2.0.192.in-addr.arpa."},
+		{"rfc 2317 name with port", "1.0/25.2.0.192.in-addr.arpa:53", "1.0/25.2.0.192.in-addr.arpa"},
+		{"rfc 2317 name with trailing dot and port", "1.0/25.2.0.192.in-addr.arpa.:53", "1.0/25.2.0.192.in-addr.arpa."},
+		{"path ending in .arpa is still a path", "example.com/login.arpa", "example.com"},
+		{"path ending in in-addr.arpa is still a path", "example.com/a/b.in-addr.arpa", "example.com"},
+		{"host with port and a path ending in .arpa", "example.com:443/x.arpa", "example.com"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -60,15 +61,21 @@ func inputHost(item string) string {
 	return normalizeHost(item)
 }
 
+// classlessReverseName matches an RFC 2317 classless reverse name, with an
+// optional port: numeric labels, one "<first>/<prefix length>" label, then
+// in-addr.arpa (1.0/25.2.0.192.in-addr.arpa, with or without a trailing dot).
+var classlessReverseName = regexp.MustCompile(`(?i)^((?:\d+\.)*\d+/\d+(?:\.\d+)*\.in-addr\.arpa\.?)(?::\d+)?$`)
+
 // normalizeHost reduces an input item to the bare host to resolve. Input
 // lines produced by other tools often carry a port and/or path suffix
 // (e.g. naabu prints "host:port"), which the resolver cannot answer for.
 // Bare IPv6 literals (which contain no port) are returned unchanged.
 func normalizeHost(item string) string {
 	// RFC 2317 classless reverse zones put "/" inside a label
-	// (1.0/25.2.0.192.in-addr.arpa), so these names are already bare hosts.
-	if strings.HasSuffix(strings.ToLower(strings.TrimSuffix(item, ".")), ".arpa") {
-		return item
+	// (1.0/25.2.0.192.in-addr.arpa), so these names are already bare hosts. Only
+	// that syntax is kept: a path that happens to end in ".arpa" is still a path.
+	if m := classlessReverseName.FindStringSubmatch(item); m != nil {
+		return m[1]
 	}
 	// Drop any path component.
 	if i := strings.IndexByte(item, '/'); i >= 0 {
