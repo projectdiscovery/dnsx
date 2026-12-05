@@ -8,6 +8,7 @@ import (
 	"time"
 
 	fileutil "github.com/projectdiscovery/utils/file"
+	iputil "github.com/projectdiscovery/utils/ip"
 )
 
 const (
@@ -51,11 +52,24 @@ func extractDomain(URL string) string {
 	return u.Hostname()
 }
 
+// inputHost returns the host that the worker resolves for an input line.
+func inputHost(item string) string {
+	if isURL(item) {
+		return extractDomain(item)
+	}
+	return normalizeHost(item)
+}
+
 // normalizeHost reduces an input item to the bare host to resolve. Input
 // lines produced by other tools often carry a port and/or path suffix
 // (e.g. naabu prints "host:port"), which the resolver cannot answer for.
 // Bare IPv6 literals (which contain no port) are returned unchanged.
 func normalizeHost(item string) string {
+	// RFC 2317 classless reverse zones put "/" inside a label
+	// (1.0/25.2.0.192.in-addr.arpa), so these names are already bare hosts.
+	if strings.HasSuffix(strings.ToLower(strings.TrimSuffix(item, ".")), ".arpa") {
+		return item
+	}
 	// Drop any path component.
 	if i := strings.IndexByte(item, '/'); i >= 0 {
 		item = item[:i]
@@ -64,9 +78,6 @@ func normalizeHost(item string) string {
 	// IPv6 literal makes it fail, in which case the input is kept as is.
 	if host, _, err := net.SplitHostPort(item); err == nil {
 		item = host
-	} else if strings.Count(item, ":") == 1 {
-		// "host:" with an empty port section.
-		item, _, _ = strings.Cut(item, ":")
 	}
 	// Unwrap a bracketed IPv6 literal.
 	item = strings.TrimPrefix(item, "[")
@@ -74,8 +85,13 @@ func normalizeHost(item string) string {
 	return item
 }
 
+// prepareResolver returns the resolver with the default DNS port added, or an
+// empty string for a blank entry so callers can skip it.
 func prepareResolver(resolver string) string {
 	resolver = strings.TrimSpace(resolver)
+	if resolver == "" {
+		return ""
+	}
 	if !strings.Contains(resolver, ":") {
 		resolver += ":53"
 	}
@@ -90,4 +106,44 @@ func fmtDuration(d time.Duration) string {
 	d -= m * time.Minute
 	s := d / time.Second
 	return fmt.Sprintf("%d:%02d:%02d", h, m, s)
+}
+
+func asnLookupTargets(input string, a, aaaa []string) []string {
+	targets := make([]string, 0, len(a)+len(aaaa)+1)
+	seen := make(map[string]struct{}, cap(targets))
+	add := func(ip string) {
+		key := ip
+		if parsed := net.ParseIP(ip); parsed != nil {
+			key = parsed.String()
+		}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		targets = append(targets, ip)
+	}
+	if iputil.IsIP(input) {
+		add(input)
+	}
+	for _, ip := range a {
+		add(ip)
+	}
+	for _, ip := range aaaa {
+		add(ip)
+	}
+	return targets
+}
+
+func uniqueCIDRs(cidrs []*net.IPNet) []string {
+	out := make([]string, 0, len(cidrs))
+	seen := make(map[string]struct{}, len(cidrs))
+	for _, cidr := range cidrs {
+		key := cidr.String()
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, key)
+	}
+	return out
 }

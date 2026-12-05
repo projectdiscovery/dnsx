@@ -16,6 +16,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRunnerFilterWildcardReportsStoredDataError(t *testing.T) {
+	r, err := New(&Options{WildcardDomain: "example.com", Threads: 1, Retries: 1})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+	require.NoError(t, r.hm.Set("host.example.com", []byte("{")))
+
+	require.Error(t, r.filterWildcardDomain())
+}
+
 func TestRunner_withoutWildcardFilteringOutputsAllHosts(t *testing.T) {
 	results := runWildcardTestRunner(t, &Options{})
 	require.ElementsMatch(t, []string{
@@ -37,9 +46,25 @@ func TestRunner_wildcardDomainFiltering(t *testing.T) {
 		"example.com",
 		"keep.example.com",
 		"shared.example.net",
+		"keepv6.example.org",
+		"v6wild1.example.org",
+		"v6wild2.example.org",
 	}, results)
 	require.NotContains(t, results, "wild1.example.com")
 	require.NotContains(t, results, "wild2.example.com")
+}
+
+func TestRunner_wildcardDomainFilteringAAAAOnlyHosts(t *testing.T) {
+	resolver, shutdown := startWildcardTestDNSServer(t)
+	defer shutdown()
+
+	results := runWildcardTestRunnerLinesWithResolver(t, resolver, []string{
+		"keepv6.example.org",
+		"v6wild1.example.org",
+		"v6wild2.example.org",
+	}, &Options{WildcardDomain: "example.org", A: false, AAAA: true})
+
+	require.ElementsMatch(t, []string{"keepv6.example.org"}, results)
 }
 
 func TestRunner_wildcardDomainFilteringNormalizesInput(t *testing.T) {
@@ -48,6 +73,9 @@ func TestRunner_wildcardDomainFilteringNormalizesInput(t *testing.T) {
 		"example.com",
 		"keep.example.com",
 		"shared.example.net",
+		"keepv6.example.org",
+		"v6wild1.example.org",
+		"v6wild2.example.org",
 	}, results)
 	require.NotContains(t, results, "wild1.example.com")
 	require.NotContains(t, results, "wild2.example.com")
@@ -215,7 +243,7 @@ func runWildcardTestRunnerOutputWithResolver(t *testing.T, resolver string, host
 
 	runner, err := New(testOptions)
 	require.NoError(t, err)
-	defer runner.Close()
+	t.Cleanup(func() { require.NoError(t, runner.Close()) })
 
 	err = runner.Run()
 	require.NoError(t, err)
@@ -466,7 +494,7 @@ func TestRunner_DanglingCNAMEPreservesNXDOMAIN(t *testing.T) {
 
 	runner, err := New(options)
 	require.NoError(t, err)
-	defer runner.Close()
+	t.Cleanup(func() { require.NoError(t, runner.Close()) })
 	require.NoError(t, runner.Run())
 
 	output, err := os.ReadFile(outputFile)

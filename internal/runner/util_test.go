@@ -26,6 +26,8 @@ func TestNormalizeHost(t *testing.T) {
 		{"bare ipv6 literal is unchanged", "2001:db8::1", "2001:db8::1"},
 		{"bracketed ipv6 with port", "[2001:db8::1]:443", "2001:db8::1"},
 		{"trailing slash only", "example.com/", "example.com"},
+		{"rfc 2317 classless reverse name", "1.0/25.2.0.192.in-addr.arpa", "1.0/25.2.0.192.in-addr.arpa"},
+		{"rfc 2317 name with trailing dot", "1.0/25.2.0.192.in-addr.arpa.", "1.0/25.2.0.192.in-addr.arpa."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

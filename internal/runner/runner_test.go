@@ -2,19 +2,76 @@ package runner
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
 	"github.com/projectdiscovery/hmap/store/hybrid"
 	"github.com/projectdiscovery/retryabledns"
 	stringsutil "github.com/projectdiscovery/utils/strings"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRunnerRunReportsOutputWriteError(t *testing.T) {
+	outputFile := "/dev/full"
+	if runtime.GOOS == "darwin" {
+		reader, writer, err := os.Pipe()
+		require.NoError(t, err)
+		require.NoError(t, reader.Close())
+		t.Cleanup(func() { require.NoError(t, writer.Close()) })
+		outputFile = fmt.Sprintf("/dev/fd/%d", writer.Fd())
+	} else if runtime.GOOS != "linux" {
+		t.Skip("requires /dev/full or /dev/fd")
+	}
+
+	hosts := filepath.Join(t.TempDir(), "hosts.txt")
+	require.NoError(t, os.WriteFile(hosts, []byte("localhost\n"), 0600))
+	r, err := New(&Options{
+		Hosts: hosts, HostsFile: true, OutputFile: outputFile,
+		Stream: true, Threads: 1, Retries: 1, Timeout: time.Second,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+
+	require.ErrorContains(t, r.Run(), "write output")
+}
+
+func TestRunnerPrepareInputReportsReadError(t *testing.T) {
+	hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, hm.Close()) })
+	hosts := filepath.Join(t.TempDir(), "hosts.txt")
+	require.NoError(t, os.WriteFile(hosts, []byte(strings.Repeat("a", 70*1024)), 0600))
+	r := Runner{options: &Options{Hosts: hosts}, hm: hm}
+
+	require.ErrorContains(t, r.prepareInput(), "token too long")
+}
+
+func TestRunnerPrepareInputReportsStorageError(t *testing.T) {
+	hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+	require.NoError(t, err)
+	require.NoError(t, hm.Close())
+	r := Runner{options: &Options{Hosts: "localhost"}, hm: hm}
+
+	require.Error(t, r.prepareInput())
+}
+
+func TestRunnerRunReportsStreamReadError(t *testing.T) {
+	hosts := filepath.Join(t.TempDir(), "hosts.txt")
+	require.NoError(t, os.WriteFile(hosts, []byte(strings.Repeat("a", 70*1024)), 0600))
+	r, err := New(&Options{Hosts: hosts, Stream: true, Threads: 1, Retries: 1})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+
+	require.ErrorContains(t, r.Run(), "token too long")
+}
 
 func TestRunner_singleDomain_prepareInput(t *testing.T) {
 	options := &Options{
@@ -332,11 +389,13 @@ func TestRunner_InputWorkerStream(t *testing.T) {
 		options:    options,
 		workerchan: make(chan string),
 	}
-	go r.InputWorkerStream()
+	inputErr := make(chan error, 1)
+	go func() { inputErr <- r.InputWorkerStream() }()
 	var got []string
 	for c := range r.workerchan {
 		got = append(got, c)
 	}
+	require.NoError(t, <-inputErr)
 	baseExpected := []string{"173.0.84.0", "173.0.84.1", "173.0.84.2", "173.0.84.3", "one.one.one.one"}
 	fileContent, err := os.ReadFile("tests/AS14421.txt")
 	require.Nil(t, err, "could not read the expectedOutputFile file")
@@ -364,7 +423,7 @@ func TestRunner_InputWorkerStreamWithoutInput(t *testing.T) {
 			options:    &Options{Stream: true},
 			workerchan: make(chan string),
 		}
-		require.NotPanics(t, r.InputWorkerStream)
+		require.Error(t, r.InputWorkerStream())
 		requireWorkerChanClosed(t, r.workerchan)
 	})
 
@@ -382,7 +441,7 @@ func TestRunner_InputWorkerStreamWithoutInput(t *testing.T) {
 			options:    &Options{Stream: true, Hosts: name},
 			workerchan: make(chan string),
 		}
-		require.NotPanics(t, r.InputWorkerStream)
+		require.Error(t, r.InputWorkerStream())
 		requireWorkerChanClosed(t, r.workerchan)
 	})
 }
@@ -493,7 +552,7 @@ func TestRunner_jsonRcodeOutputsHostsWithoutSelectedRecord(t *testing.T) {
 
 	runner, err := New(options)
 	require.NoError(t, err)
-	defer runner.Close()
+	t.Cleanup(func() { require.NoError(t, runner.Close()) })
 	require.NoError(t, runner.Run())
 
 	output, err := os.ReadFile(outputFile)
@@ -508,4 +567,84 @@ func TestRunner_jsonRcodeOutputsHostsWithoutSelectedRecord(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(lines[0]), &result))
 	require.Equal(t, "missing.example.net", result.Host)
 	require.Equal(t, "NXDOMAIN", result.StatusCode)
+}
+
+func TestOutputRecordTypePreservesCaseForDataRecords(t *testing.T) {
+	r := &Runner{
+		options:    &Options{ResponseOnly: true},
+		outputchan: make(chan string, 10),
+	}
+	// TXT values are opaque, case-sensitive data (SPF, DKIM, verification
+	// tokens) and must be printed as-is
+	r.outputRecordType("example.com", []string{"v=spf1 include:_spf.Example.COM ~all"}, "TXT", "", nil)
+	require.Equal(t, "v=spf1 include:_spf.Example.COM ~all", <-r.outputchan)
+
+	// domain-name records keep the existing lowercasing
+	r.outputRecordType("Example.COM", []string{"WWW.Example.COM"}, "CNAME", "", nil)
+	require.Equal(t, "www.example.com", <-r.outputchan)
+}
+
+func TestRunner_anyOutputPreservesTXTCaseAndLowercasesDomainNames(t *testing.T) {
+	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	server := &dns.Server{PacketConn: packetConn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		msg := new(dns.Msg)
+		msg.SetReply(r)
+		msg.Authoritative = true
+		name := r.Question[0].Name
+		msg.Answer = append(msg.Answer,
+			&dns.TXT{
+				Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60},
+				Txt: []string{"v=spf1 include:_spf.Example.COM ~all"},
+			},
+			&dns.MX{
+				Hdr:        dns.RR_Header{Name: name, Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 60},
+				Preference: 10,
+				Mx:         "Mail.Example.COM.",
+			},
+			&dns.NS{
+				Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 60},
+				Ns:  "NS1.Example.COM.",
+			},
+		)
+		_ = w.WriteMsg(msg)
+	})}
+	go func() {
+		_ = server.ActivateAndServe()
+	}()
+	t.Cleanup(func() {
+		_ = server.Shutdown()
+		_ = packetConn.Close()
+	})
+
+	tempDir := t.TempDir()
+	hostsFile := filepath.Join(tempDir, "hosts.txt")
+	outputFile := filepath.Join(tempDir, "output.txt")
+	require.NoError(t, os.WriteFile(hostsFile, []byte("example.com"), 0644))
+
+	options := &Options{
+		Hosts:        hostsFile,
+		OutputFile:   outputFile,
+		Resolvers:    packetConn.LocalAddr().String(),
+		Threads:      1,
+		Retries:      1,
+		Timeout:      time.Second,
+		Silent:       true,
+		NoColor:      true,
+		ANY:          true,
+		ResponseOnly: true,
+	}
+	runner, err := New(options)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, runner.Close()) })
+	require.NoError(t, runner.Run())
+
+	output, err := os.ReadFile(outputFile)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{
+		"mail.example.com",
+		"ns1.example.com",
+		"v=spf1 include:_spf.Example.COM ~all",
+	}, splitOutputLines(string(output)))
 }
