@@ -268,6 +268,8 @@ func (r *Runner) InputWorkerStream() (err error) {
 	for sc.Scan() {
 		item := strings.TrimSpace(sc.Text())
 		switch {
+		case item == "":
+			continue
 		case iputil.IsCIDR(item):
 			hostsC, err := r.iterCIDR(item)
 			if err != nil {
@@ -588,15 +590,18 @@ func (r *Runner) addHostsToHMapFromChan(hosts chan string) (numHosts int, err er
 	return numHosts, nil
 }
 
+// inputLineOptions drop blank lines, which are not hosts, domains or words.
+var inputLineOptions = []fileutil.LineOption{fileutil.WithTrimSpace(), fileutil.WithSkipEmpty()}
+
 func (r *Runner) preProcessArgument(ctx context.Context, arg string) (chan inputLine, error) {
 	switch {
 	case fileutil.FileExists(arg):
-		return linesIterToChan(ctx, fileutil.Lines(arg)), nil
+		return linesIterToChan(ctx, fileutil.Lines(arg, inputLineOptions...)), nil
 	case argumentHasStdin(arg):
-		return linesIterToChan(ctx, fileutil.Lines(r.tmpStdinFile)), nil
+		return linesIterToChan(ctx, fileutil.Lines(r.tmpStdinFile, inputLineOptions...)), nil
 	case arg != "":
 		data := strings.ReplaceAll(arg, Comma, NewLine)
-		return linesIterToChan(ctx, fileutil.LinesReader(strings.NewReader(data))), nil
+		return linesIterToChan(ctx, fileutil.LinesReader(strings.NewReader(data), inputLineOptions...)), nil
 	default:
 		return nil, errors.New("empty argument")
 	}
