@@ -709,3 +709,55 @@ func TestHandleOutputWritesFileWithoutColorCodes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "example.com [A] [192.0.2.1] \n", string(output))
 }
+
+// Blank lines in the host list, domain list or wordlist used to be queried as
+// "" or ".example.com", and the run then warned that a domain failed to resolve.
+func TestRunner_prepareInputSkipsBlankLines(t *testing.T) {
+	dir := t.TempDir()
+	writeLines := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	hosts := writeLines("hosts", "a.example.com\n\n  \nb.example.com\n")
+	words := writeLines("words", "www\n\n \t\napi\n")
+
+	tests := []struct {
+		name     string
+		options  *Options
+		expected []string
+	}{
+		{"hosts file", &Options{Hosts: hosts}, []string{"a.example.com", "b.example.com"}},
+		{"inline hosts", &Options{Hosts: "a.example.com,,b.example.com,"}, []string{"a.example.com", "b.example.com"}},
+		{"wordlist", &Options{Domains: "example.com", WordList: words}, []string{"www.example.com", "api.example.com"}},
+		{"fuzz wordlist", &Options{Hosts: "FUZZ.example.com", WordList: words}, []string{"www.example.com", "api.example.com"}},
+		{"domains list", &Options{Domains: ",example.com", WordList: "www"}, []string{"www.example.com"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = hm.Close() })
+			r := Runner{options: tt.options, hm: hm}
+			require.NoError(t, r.prepareInput())
+			require.ElementsMatch(t, tt.expected, scanHMap(t, r.hm))
+		})
+	}
+}
+
+func TestRunner_InputWorkerStreamSkipsBlankLines(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "hosts")
+	require.NoError(t, os.WriteFile(name, []byte("a.example.com\n\n  \nb.example.com\n"), 0o600))
+	r := Runner{
+		options:    &Options{Stream: true, Hosts: name},
+		workerchan: make(chan string),
+	}
+	inputErr := make(chan error, 1)
+	go func() { inputErr <- r.InputWorkerStream() }()
+	var got []string
+	for host := range r.workerchan {
+		got = append(got, host)
+	}
+	require.NoError(t, <-inputErr)
+	require.Equal(t, []string{"a.example.com", "b.example.com"}, got)
+}
