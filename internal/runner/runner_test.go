@@ -650,6 +650,50 @@ func TestRunner_anyOutputPreservesTXTCaseAndLowercasesDomainNames(t *testing.T) 
 	}, splitOutputLines(string(output)))
 }
 
+func TestRunner_streamResolvesHostPortAndPathInput(t *testing.T) {
+	resolver, shutdown := startWildcardTestDNSServer(t)
+	defer shutdown()
+
+	tempDir := t.TempDir()
+	hostsFile := filepath.Join(tempDir, "hosts.txt")
+	outputFile := filepath.Join(tempDir, "output.txt")
+	require.NoError(t, os.WriteFile(hostsFile, []byte(strings.Join([]string{
+		"example.com:443",
+		"example.com/login",
+		"keep.example.com:8080/admin",
+		"https://mixed.example.com:8443/path",
+		"wild1.example.com",
+	}, "\n")+"\n"), 0644))
+
+	runner, err := New(&Options{
+		Hosts:      hostsFile,
+		OutputFile: outputFile,
+		Resolvers:  resolver,
+		Threads:    1,
+		Retries:    1,
+		Timeout:    time.Second,
+		Silent:     true,
+		NoColor:    true,
+		Stream:     true,
+		A:          true,
+		Response:   true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, runner.Close()) })
+	require.NoError(t, runner.Run())
+
+	output, err := os.ReadFile(outputFile)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{
+		"example.com [A] [9.9.9.9]",
+		"example.com [A] [9.9.9.9]",
+		"keep.example.com [A] [1.1.1.1]",
+		"mixed.example.com [A] [2.2.2.2]",
+		"mixed.example.com [A] [8.8.8.8]",
+		"wild1.example.com [A] [2.2.2.2]",
+	}, splitOutputLines(string(output)))
+}
+
 func TestHandleOutputWritesFileWithoutColorCodes(t *testing.T) {
 	outputFile := filepath.Join(t.TempDir(), "output.txt")
 	r := &Runner{
