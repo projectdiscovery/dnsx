@@ -2,6 +2,7 @@ package runner
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -22,6 +23,8 @@ import (
 
 const (
 	DefaultResumeFile = "resume.cfg"
+	// maxRcode is the largest value an extended 12 bit DNS response code can hold
+	maxRcode = 4095
 )
 
 var PDCPApiKey string
@@ -400,6 +403,7 @@ func (options *Options) configureRcodes() error {
 	options.rcodes = make(map[int]struct{})
 	rcodes := strings.Split(options.RCode, ",")
 	for _, rcode := range rcodes {
+		rcode = strings.TrimSpace(rcode)
 		var rc int
 		switch strings.ToLower(rcode) {
 		case "":
@@ -445,8 +449,8 @@ func (options *Options) configureRcodes() error {
 		default:
 			var err error
 			rc, err = strconv.Atoi(rcode)
-			if err != nil {
-				return errors.New("invalid rcode value")
+			if err != nil || rc < 0 || rc > maxRcode {
+				return fmt.Errorf("invalid rcode value %q", rcode)
 			}
 		}
 
