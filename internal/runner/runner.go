@@ -772,8 +772,8 @@ func (r *Runner) HandleOutput() error {
 	}
 	for item := range r.outputchan {
 		if w != nil && writeErr == nil {
-			// uses a buffer to write to file
-			_, writeErr = w.WriteString(item + "\n")
+			// uses a buffer to write to file, without the terminal colors
+			_, writeErr = w.WriteString(colorCodes.ReplaceAllString(item, "") + "\n")
 		}
 		// writes sequentially to stdout
 		gologger.Silent().Msgf("%s\n", item)
