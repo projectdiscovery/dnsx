@@ -991,19 +991,33 @@ func (r *Runner) worker() {
 			continue
 		}
 
+		// Without -resp or -ro only the host is printed, so stop after the
+		// first record type that has records instead of printing it once
+		// per type.
+		hostOnly := !r.options.Response && !r.options.ResponseOnly
+		hostPrinted := false
+		outputRecords := func(items interface{}, queryType string) {
+			if hostOnly && hostPrinted {
+				return
+			}
+			if r.outputRecordType(domain, items, queryType, dnsData.CDNName, dnsData.ASN) {
+				hostPrinted = true
+			}
+		}
+
 		// if response type filter is set, then print filtered records, moved to below from above block
 		// coz json and raw flag support
 		if len(r.options.responseTypeFilterMap) > 0 {
-			r.outputRecordType(domain, dnsData.A, "A", dnsData.CDNName, dnsData.ASN)
-			r.outputRecordType(domain, dnsData.AAAA, "AAAA", dnsData.CDNName, dnsData.ASN)
-			r.outputRecordType(domain, dnsData.CNAME, "CNAME", dnsData.CDNName, dnsData.ASN)
-			r.outputRecordType(domain, dnsData.MX, "MX", dnsData.CDNName, dnsData.ASN)
-			r.outputRecordType(domain, dnsData.NS, "NS", dnsData.CDNName, dnsData.ASN)
-			r.outputRecordType(domain, sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA", dnsData.CDNName, dnsData.ASN)
-			r.outputRecordType(domain, dnsData.TXT, "TXT", dnsData.CDNName, dnsData.ASN)
-			r.outputRecordType(domain, dnsData.SRV, "SRV", dnsData.CDNName, dnsData.ASN)
-			r.outputRecordType(domain, dnsData.CAA, "CAA", dnsData.CDNName, dnsData.ASN)
-			r.outputRecordType(domain, dnsData.PTR, "PTR", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.A, "A")
+			outputRecords(dnsData.AAAA, "AAAA")
+			outputRecords(dnsData.CNAME, "CNAME")
+			outputRecords(dnsData.MX, "MX")
+			outputRecords(dnsData.NS, "NS")
+			outputRecords(sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA")
+			outputRecords(dnsData.TXT, "TXT")
+			outputRecords(dnsData.SRV, "SRV")
+			outputRecords(dnsData.CAA, "CAA")
+			outputRecords(dnsData.PTR, "PTR")
 			continue
 		}
 
@@ -1013,25 +1027,25 @@ func (r *Runner) worker() {
 		}
 
 		if r.options.A {
-			r.outputRecordType(domain, dnsData.A, "A", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.A, "A")
 		}
 		if r.options.AAAA {
-			r.outputRecordType(domain, dnsData.AAAA, "AAAA", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.AAAA, "AAAA")
 		}
 		if r.options.CNAME {
-			r.outputRecordType(domain, dnsData.CNAME, "CNAME", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.CNAME, "CNAME")
 		}
 		if r.options.PTR {
-			r.outputRecordType(domain, dnsData.PTR, "PTR", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.PTR, "PTR")
 		}
 		if r.options.MX {
-			r.outputRecordType(domain, dnsData.MX, "MX", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.MX, "MX")
 		}
 		if r.options.NS {
-			r.outputRecordType(domain, dnsData.NS, "NS", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.NS, "NS")
 		}
 		if r.options.SOA {
-			r.outputRecordType(domain, sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA", dnsData.CDNName, dnsData.ASN)
+			outputRecords(sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA")
 		}
 		if r.options.ANY {
 			// the merged list is printed under the ANY label, so normalize
@@ -1049,21 +1063,23 @@ func (r *Runner) worker() {
 				lowercaseRecords(dnsData.SRV),
 				lowercaseRecords(dnsData.CAA),
 			)
-			r.outputRecordType(domain, allParsedRecords, "ANY", dnsData.CDNName, dnsData.ASN)
+			outputRecords(allParsedRecords, "ANY")
 		}
 		if r.options.TXT {
-			r.outputRecordType(domain, dnsData.TXT, "TXT", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.TXT, "TXT")
 		}
 		if r.options.SRV {
-			r.outputRecordType(domain, dnsData.SRV, "SRV", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.SRV, "SRV")
 		}
 		if r.options.CAA {
-			r.outputRecordType(domain, dnsData.CAA, "CAA", dnsData.CDNName, dnsData.ASN)
+			outputRecords(dnsData.CAA, "CAA")
 		}
 	}
 }
 
-func (r *Runner) outputRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse) {
+// outputRecordType prints the records of one type and reports whether
+// anything was printed.
+func (r *Runner) outputRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse) bool {
 	var details string
 	if cdnName != "" {
 		details = fmt.Sprintf(" [%s]", cdnName)
@@ -1100,6 +1116,7 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 			break
 		}
 	}
+	return len(records) > 0
 }
 
 func lowercaseRecords(records []string) []string {
