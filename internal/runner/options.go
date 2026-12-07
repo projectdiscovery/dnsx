@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -217,16 +218,10 @@ func ParseOptions() *Options {
 	options.WildcardDomain = normalizedWildcardDomain
 
 	if options.ResponseTypeFilter != "" {
-		filterTypes := strings.Split(options.ResponseTypeFilter, ",")
-		// Clean and validate filter types
-		validTypes := make([]string, 0, len(filterTypes))
-		for _, et := range filterTypes {
-			et = strings.TrimSpace(strings.ToLower(et))
-			if et != "" {
-				validTypes = append(validTypes, et)
-			}
+		options.responseTypeFilterMap, err = parseResponseTypeFilter(options.ResponseTypeFilter)
+		if err != nil {
+			gologger.Fatal().Msgf("%s\n", err)
 		}
-		options.responseTypeFilterMap = validTypes
 	}
 
 	options.configureQueryOptions()
@@ -397,6 +392,26 @@ func (options *Options) configureOutput() {
 	if options.Silent {
 		gologger.DefaultLogger.SetMaxLevel(levels.LevelSilent)
 	}
+}
+
+// responseTypeFilterTypes are the record types -rtf can filter on
+var responseTypeFilterTypes = []string{"a", "aaaa", "cname", "ns", "txt", "mx", "soa", "srv", "ptr", "caa"}
+
+// parseResponseTypeFilter splits a -rtf value into lower case record types and
+// rejects types the filter does not support
+func parseResponseTypeFilter(value string) ([]string, error) {
+	var types []string
+	for _, et := range strings.Split(value, ",") {
+		et = strings.TrimSpace(strings.ToLower(et))
+		if et == "" {
+			continue
+		}
+		if !slices.Contains(responseTypeFilterTypes, et) {
+			return nil, fmt.Errorf("invalid response type filter value %q, supported: %s", et, strings.Join(responseTypeFilterTypes, ", "))
+		}
+		types = append(types, et)
+	}
+	return types, nil
 }
 
 func (options *Options) configureRcodes() error {
