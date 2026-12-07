@@ -12,11 +12,11 @@ require (
 	github.com/projectdiscovery/goconfig v0.0.2
 	github.com/projectdiscovery/goflags v0.2.3
 	github.com/projectdiscovery/gologger v1.1.77
-	github.com/projectdiscovery/hmap v0.0.106
+	github.com/projectdiscovery/hmap v0.0.107
 	github.com/projectdiscovery/mapcidr v1.1.97
 	github.com/projectdiscovery/ratelimit v0.1.1
 	github.com/projectdiscovery/retryabledns v1.0.121
-	github.com/projectdiscovery/utils v0.11.16
+	github.com/projectdiscovery/utils v0.11.17
 	github.com/stretchr/testify v1.12.1
 	github.com/valyala/fasttemplate v1.2.2
 )
