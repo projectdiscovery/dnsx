@@ -1178,8 +1178,6 @@ func (r *Runner) shouldSkipRecord(dnsData *dnsx.ResponseData) bool {
 			if len(dnsData.CAA) > 0 {
 				return true
 			}
-		default:
-			return false
 		}
 	}
 	return false
