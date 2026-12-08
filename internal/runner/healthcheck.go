@@ -5,10 +5,28 @@ import (
 	"net"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/projectdiscovery/goflags"
 	fileutil "github.com/projectdiscovery/utils/file"
 )
+
+// dialCheck probes connectivity with a bounded timeout and always closes a
+// successful connection. A plain net.Dial has no timeout, so a filtered
+// network could hang the health check for minutes, and the UDP probe used
+// to leak its connection whenever the IPv6 check had failed (it closed u
+// only when c6 was non-nil).
+func dialCheck(network, address string, timeout time.Duration) string {
+	conn, err := net.DialTimeout(network, address, timeout)
+	if err != nil {
+		return fmt.Sprintf("Ko (%s)", err)
+	}
+	_ = conn.Close()
+	return "Ok"
+}
+
+// dialCheckTimeout bounds every connectivity probe of the health check.
+const dialCheckTimeout = 5 * time.Second
 
 func DoHealthCheck(options *Options, flagSet *goflags.FlagSet) string {
 	// RW permissions on config file
@@ -41,33 +59,9 @@ func DoHealthCheck(options *Options, flagSet *goflags.FlagSet) string {
 		testResult += fmt.Sprintf(" (%s)", err)
 	}
 	fmt.Fprintf(&test, "Config file \"%s\" Write => %s\n", cfgFilePath, testResult)
-	c4, err := net.Dial("tcp4", "scanme.sh:80")
-	if err == nil && c4 != nil {
-		_ = c4.Close()
-	}
-	testResult = "Ok"
-	if err != nil {
-		testResult = fmt.Sprintf("Ko (%s)", err)
-	}
-	fmt.Fprintf(&test, "IPv4 connectivity to scanme.sh:80 => %s\n", testResult)
-	c6, err := net.Dial("tcp6", "scanme.sh:80")
-	if err == nil && c6 != nil {
-		_ = c6.Close()
-	}
-	testResult = "Ok"
-	if err != nil {
-		testResult = fmt.Sprintf("Ko (%s)", err)
-	}
-	fmt.Fprintf(&test, "IPv6 connectivity to scanme.sh:80 => %s\n", testResult)
-	u, err := net.Dial("udp", "scanme.sh:53")
-	if err == nil && c6 != nil {
-		_ = u.Close()
-	}
-	testResult = "Ok"
-	if err != nil {
-		testResult = fmt.Sprintf("Ko (%s)", err)
-	}
-	fmt.Fprintf(&test, "UDP connectivity to scanme.sh:53 => %s\n", testResult)
+	fmt.Fprintf(&test, "IPv4 connectivity to scanme.sh:80 => %s\n", dialCheck("tcp4", "scanme.sh:80", dialCheckTimeout))
+	fmt.Fprintf(&test, "IPv6 connectivity to scanme.sh:80 => %s\n", dialCheck("tcp6", "scanme.sh:80", dialCheckTimeout))
+	fmt.Fprintf(&test, "UDP connectivity to scanme.sh:53 => %s\n", dialCheck("udp", "scanme.sh:53", dialCheckTimeout))
 
 	return test.String()
 }

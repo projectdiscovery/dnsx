@@ -90,6 +90,16 @@ func New(options *Options) (*Runner, error) {
 
 	retryabledns.CheckInternalIPs = true
 
+	// Preflight the output file so an unwritable -o target fails at startup
+	// instead of after the scan, when the output worker first tries to write.
+	if options.OutputFile != "" {
+		outputFile, err := os.OpenFile(options.OutputFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			return nil, fmt.Errorf("open output file %s: %w", options.OutputFile, err)
+		}
+		_ = outputFile.Close()
+	}
+
 	dnsxOptions := dnsx.DefaultOptions
 	dnsxOptions.MaxRetries = options.Retries
 	dnsxOptions.TraceMaxRecursion = options.TraceMaxRecursion
@@ -297,9 +307,6 @@ func (r *Runner) InputWorkerStream() (err error) {
 
 func (r *Runner) InputWorker() {
 	r.hm.Scan(func(k, _ []byte) error {
-		if r.options.ShowStatistics {
-			r.stats.IncrementCounter("requests", len(r.dnsx.Options.QuestionTypes))
-		}
 		item := string(k)
 		if r.options.resumeCfg != nil {
 			r.options.resumeCfg.current = item
@@ -307,6 +314,11 @@ func (r *Runner) InputWorker() {
 			if r.options.resumeCfg.currentIndex <= r.options.resumeCfg.Index {
 				return nil
 			}
+		}
+		// count a request only for hosts that are actually dispatched:
+		// hosts skipped by a resume are never queried
+		if r.options.ShowStatistics {
+			r.stats.IncrementCounter("requests", len(r.dnsx.Options.QuestionTypes))
 		}
 		r.workerchan <- item
 		return nil
