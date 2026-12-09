@@ -52,3 +52,29 @@ func TestInputWorkerDoesNotCountSkippedResumeHosts(t *testing.T) {
 	requests, _ := stats.GetCounter("requests")
 	require.Equal(t, uint64(2), requests, "skipped hosts must not count as requests")
 }
+
+// The progress denominator must exclude hosts skipped by the resume index,
+// or the summary stalls below 100% when the scan finishes.
+func TestPrepareInputTotalExcludesResumeSkippedHosts(t *testing.T) {
+	stats, err := clistats.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stats.Stop() })
+
+	hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, hm.Close()) })
+
+	r := &Runner{
+		options: &Options{
+			Domains:        "a.example.com,b.example.com,c.example.com",
+			ShowStatistics: true,
+			resumeCfg:      &ResumeCfg{Index: 1},
+		},
+		dnsx:  &dnsx.DNSX{Options: &dnsx.Options{QuestionTypes: []uint16{dns.TypeA}}},
+		hm:    hm,
+		stats: stats,
+	}
+	require.NoError(t, r.prepareInput())
+	total, _ := stats.GetCounter("total")
+	require.Equal(t, uint64(2), total, "one host below the resume index must not count toward the total")
+}
