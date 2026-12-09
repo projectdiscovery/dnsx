@@ -3,6 +3,7 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -34,6 +35,9 @@ func TestPreflightOutputAcceptsWritableTarget(t *testing.T) {
 // this open would block forever with no reader, so the test hangs on the
 // old behavior.
 func TestPreflightOutputSkipsFIFO(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("syscall.Mkfifo is unix-only")
+	}
 	fifo := filepath.Join(t.TempDir(), "out.pipe")
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
 	r := &Runner{options: &Options{OutputFile: fifo}}
