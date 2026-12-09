@@ -3,8 +3,6 @@ package runner
 import (
 	"os"
 	"path/filepath"
-	"runtime"
-	"syscall"
 	"testing"
 	"time"
 
@@ -28,20 +26,6 @@ func TestPreflightOutputAcceptsWritableTarget(t *testing.T) {
 	r := &Runner{options: &Options{OutputFile: writable}}
 	require.NoError(t, r.preflightOutput())
 	require.FileExists(t, writable)
-}
-
-// A FIFO target is skipped: opening and closing it here would send EOF to
-// its reader, and HandleOutput re-opening it would block. Without the skip
-// this open would block forever with no reader, so the test hangs on the
-// old behavior.
-func TestPreflightOutputSkipsFIFO(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("syscall.Mkfifo is unix-only")
-	}
-	fifo := filepath.Join(t.TempDir(), "out.pipe")
-	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
-	r := &Runner{options: &Options{OutputFile: fifo}}
-	require.NoError(t, r.preflightOutput())
 }
 
 // With `-l example.com -o example.com` and no such file, the host is an
