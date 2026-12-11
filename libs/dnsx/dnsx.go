@@ -137,9 +137,6 @@ func (d *DNSX) Lookup(hostname string) ([]string, error) {
 
 // QueryOne performs a DNS question of a specified type and returns raw responses
 func (d *DNSX) QueryOne(hostname string) (*retryabledns.DNSData, error) {
-	if len(d.Options.QuestionTypes) == 0 {
-		return nil, errors.New("no question types specified for query")
-	}
 	return d.dnsClient.Query(hostname, d.Options.QuestionTypes[0])
 }
 

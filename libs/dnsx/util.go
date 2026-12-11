@@ -31,8 +31,6 @@ func StringToRequestType(tp string) (rt uint16, err error) {
 		rt = dns.TypeSRV
 	case "AAAA":
 		rt = dns.TypeAAAA
-	case "CAA":
-		rt = dns.TypeCAA
 	default:
 		rt = dns.TypeNone
 		err = fmt.Errorf("incorrect type")

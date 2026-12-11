@@ -24,28 +24,14 @@ func (d *DNSX) CdnCheck(domain string) (bool, string, error) {
 			ipv4Ips = append(ipv4Ips, ip)
 		}
 	}
-	return d.cdnCheckIPv4s(ipv4Ips)
-}
-
-// cdnCheckIPv4s checks every resolved IPv4 address against the known
-// provider ranges: a domain can be served by several providers at once, so
-// checking only the first address misses a CDN behind a later one.
-func (d *DNSX) cdnCheckIPv4s(ipv4Ips []net.IP) (bool, string, error) {
 	if len(ipv4Ips) < 1 {
-		return false, "", errors.New("no IPV4s found")
+		return false, "", fmt.Errorf("no IPV4s found in lookup for %v", domain)
 	}
-	for _, ip := range ipv4Ips {
-		ipAddr := ip.String()
-		if !iputil.IsIP(ipAddr) {
-			return false, "", fmt.Errorf("%s is not a valid ip", ipAddr)
-		}
-		if matched, name, err := d.cdn.CheckCDN(ip); err != nil {
-			return false, "", err
-		} else if matched {
-			return true, name, nil
-		}
+	ipAddr := ipv4Ips[0].String()
+	if !iputil.IsIP(ipAddr) {
+		return false, "", fmt.Errorf("%s is not a valid ip", ipAddr)
 	}
-	return false, "", nil
+	return d.cdn.CheckCDN(net.ParseIP(ipAddr))
 }
 
 // CdnCheckRespData verifies if the given DNS response data is part of known CDN/WAF/Cloud ranges,
