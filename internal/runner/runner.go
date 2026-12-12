@@ -305,9 +305,6 @@ func (r *Runner) InputWorker() {
 		if r.stopped() {
 			return errInterrupted
 		}
-		if r.options.ShowStatistics {
-			r.stats.IncrementCounter("requests", len(r.dnsx.Options.QuestionTypes))
-		}
 		item := string(k)
 		cfg := r.options.resumeCfg
 		if cfg != nil && cfg.currentIndex < cfg.Index {
@@ -322,6 +319,11 @@ func (r *Runner) InputWorker() {
 			if cfg != nil {
 				cfg.current = item
 				cfg.currentIndex++
+			}
+			// count a request only for hosts that are actually dispatched:
+			// hosts skipped by a resume are never queried
+			if r.options.ShowStatistics {
+				r.stats.IncrementCounter("requests", len(r.dnsx.Options.QuestionTypes))
 			}
 		case <-r.stop:
 			return errInterrupted
@@ -485,7 +487,17 @@ func (r *Runner) prepareInput() (retErr error) {
 		r.stats.AddStatic("hosts", numHosts)
 		r.stats.AddStatic("startedAt", time.Now())
 		r.stats.AddCounter("requests", 0)
-		r.stats.AddCounter("total", uint64(numHosts*len(r.dnsx.Options.QuestionTypes)))
+		// Mirror InputWorker: hosts at or below the resume index are never
+		// dispatched, so they are not part of the remaining query budget.
+		totalHosts := numHosts
+		if r.options.resumeCfg != nil && r.options.resumeCfg.Index > 0 {
+			if r.options.resumeCfg.Index < numHosts {
+				totalHosts = numHosts - r.options.resumeCfg.Index
+			} else {
+				totalHosts = 0
+			}
+		}
+		r.stats.AddCounter("total", uint64(totalHosts*len(r.dnsx.Options.QuestionTypes)))
 		r.stats.AddDynamic("summary", makePrintCallback())
 		if err := r.stats.Start(); err != nil {
 			return err
@@ -705,6 +717,25 @@ func makePrintCallback() func(stats clistats.StatisticsClient) interface{} {
 	}
 }
 
+// preflightOutput opens the -o target once so an unwritable path fails
+// before the scan instead of when the output worker first writes. Targets
+// that already exist and are not regular files are skipped: opening and
+// closing a FIFO here would send EOF to its reader, and HandleOutput
+// re-opening it would then block waiting for a new one.
+func (r *Runner) preflightOutput() error {
+	if r.options.OutputFile == "" {
+		return nil
+	}
+	if info, err := os.Stat(r.options.OutputFile); err == nil && !info.Mode().IsRegular() {
+		return nil
+	}
+	outputFile, err := os.OpenFile(r.options.OutputFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return fmt.Errorf("open output file %s: %w", r.options.OutputFile, err)
+	}
+	return outputFile.Close()
+}
+
 // SaveResumeConfig to file
 // Stop ends input dispatch. Lookups already running finish and their results
 // are written before Run returns.
@@ -760,6 +791,12 @@ func (r *Runner) run() error {
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+
+	// Preflight the output file after prepareInput, so creating it cannot
+	// turn an inline -l value into an input file.
+	if err := r.preflightOutput(); err != nil {
 		return err
 	}
 
