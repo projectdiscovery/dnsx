@@ -55,6 +55,8 @@ type Runner struct {
 	wildcardDomainSet    *mapsutil.SyncLockMap[string, struct{}]
 	wildcards            *mapsutil.SyncLockMap[string, struct{}]
 	limiter              *ratelimit.Limiter
+	stop                 chan struct{}
+	stopOnce             sync.Once
 	hm                   *hybrid.HybridMap
 	stats                clistats.StatisticsClient
 	tmpStdinFile         string
@@ -230,6 +232,7 @@ func New(options *Options) (*Runner, error) {
 		wildcardDomainSet:    wildcardDomainSet,
 		wildcards:            mapsutil.NewSyncLockMap[string, struct{}](),
 		limiter:              limiter,
+		stop:                 make(chan struct{}),
 		hm:                   hm,
 		stats:                stats,
 		aurora:               aurora.New(aurora.WithColors(!options.NoColor)),
@@ -297,24 +300,41 @@ func (r *Runner) InputWorkerStream() (err error) {
 
 func (r *Runner) InputWorker() {
 	r.hm.Scan(func(k, _ []byte) error {
+		// a non-nil return ends the scan, so a stop does not walk the rest of
+		// a large host map before the checkpoint is saved
+		if r.stopped() {
+			return errInterrupted
+		}
 		item := string(k)
-		if r.options.resumeCfg != nil {
-			r.options.resumeCfg.current = item
-			r.options.resumeCfg.currentIndex++
-			if r.options.resumeCfg.currentIndex <= r.options.resumeCfg.Index {
-				return nil
+		cfg := r.options.resumeCfg
+		if cfg != nil && cfg.currentIndex < cfg.Index {
+			cfg.current = item
+			cfg.currentIndex++
+			return nil
+		}
+		// count the host only once a worker has taken it, so an interrupted
+		// scan never records a host that was not looked up
+		select {
+		case r.workerchan <- item:
+			if cfg != nil {
+				cfg.current = item
+				cfg.currentIndex++
 			}
+			// count a request only for hosts that are actually dispatched:
+			// hosts skipped by a resume are never queried
+			if r.options.ShowStatistics {
+				r.stats.IncrementCounter("requests", len(r.dnsx.Options.QuestionTypes))
+			}
+		case <-r.stop:
+			return errInterrupted
 		}
-		// count a request only for hosts that are actually dispatched:
-		// hosts skipped by a resume are never queried
-		if r.options.ShowStatistics {
-			r.stats.IncrementCounter("requests", len(r.dnsx.Options.QuestionTypes))
-		}
-		r.workerchan <- item
 		return nil
 	})
 	close(r.workerchan)
 }
+
+// errInterrupted ends input preparation or dispatch after Stop.
+var errInterrupted = errors.New("interrupted")
 
 func (r *Runner) prepareInput() (retErr error) {
 	// Cancel input producers on every return. An early error leaves their
@@ -347,9 +367,20 @@ func (r *Runner) prepareInput() (retErr error) {
 		defer func() {
 			retErr = errors.Join(retErr, os.Remove(r.tmpStdinFile))
 		}()
-		_, copyErr := io.Copy(stdinFile, os.Stdin)
-		if err := errors.Join(copyErr, stdinFile.Close()); err != nil {
-			return err
+		// copy in the background so an interrupt does not wait for stdin to
+		// reach EOF; the copy is abandoned and the process exits afterwards
+		copyDone := make(chan error, 1)
+		go func() {
+			_, err := io.Copy(stdinFile, os.Stdin)
+			copyDone <- err
+		}()
+		select {
+		case copyErr := <-copyDone:
+			if err := errors.Join(copyErr, stdinFile.Close()); err != nil {
+				return err
+			}
+		case <-r.stop:
+			return errInterrupted
 		}
 	} else if hasStdin {
 		hasStdin = false
@@ -580,6 +611,9 @@ func streamIPNets(cidrs []*net.IPNet) chan string {
 // addHostToHMap inserts a single host into the hybrid map, deduplicating, and
 // reports whether it was newly added (used to count the exact number of targets).
 func (r *Runner) addHostToHMap(host string) (bool, error) {
+	if r.stopped() {
+		return false, errInterrupted
+	}
 	// inputs that resolve to the same host (host:80, host:443, host/path,
 	// https://host/a) must count and be queried once, so dedupe on that host
 	host = inputHost(host)
@@ -703,7 +737,40 @@ func (r *Runner) preflightOutput() error {
 }
 
 // SaveResumeConfig to file
+// Stop ends input dispatch. Lookups already running finish and their results
+// are written before Run returns.
+func (r *Runner) Stop() {
+	r.stopOnce.Do(func() { close(r.stop) })
+}
+
+func (r *Runner) stopped() bool {
+	select {
+	case <-r.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// Interrupted reports whether Stop was called.
+func (r *Runner) Interrupted() bool {
+	return r.stopped()
+}
+
+// RemoveResumeConfig deletes the resume file once a resumed scan has finished.
+func (r *Runner) RemoveResumeConfig() error {
+	if !r.options.Resume || !fileutil.FileExists(DefaultResumeFile) {
+		return nil
+	}
+	return os.Remove(DefaultResumeFile)
+}
+
 func (r *Runner) SaveResumeConfig() error {
+	// stopped before getting past the saved position (or before any host was
+	// dispatched): keep the existing resume file instead of moving it back
+	if r.options.resumeCfg.currentIndex <= r.options.resumeCfg.Index {
+		return nil
+	}
 	var resumeCfg ResumeCfg
 	resumeCfg.Index = r.options.resumeCfg.currentIndex
 	resumeCfg.ResumeFrom = r.options.resumeCfg.current
@@ -720,6 +787,9 @@ func (r *Runner) Run() error {
 
 func (r *Runner) run() error {
 	err := r.prepareInput()
+	if errors.Is(err, errInterrupted) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
