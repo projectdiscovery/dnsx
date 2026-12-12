@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -38,4 +39,42 @@ func TestStopRecordsOnlyDispatchedHosts(t *testing.T) {
 	require.True(t, r.Interrupted())
 	require.Equal(t, 2, r.options.resumeCfg.currentIndex)
 	require.Equal(t, "b.test", r.options.resumeCfg.current)
+}
+
+func TestStopEndsInputPreparation(t *testing.T) {
+	hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+	require.NoError(t, err)
+	defer func() { _ = hm.Close() }()
+
+	r := &Runner{hm: hm, options: &Options{}, stop: make(chan struct{})}
+	added, err := r.addHostToHMap("a.test")
+	require.NoError(t, err)
+	require.True(t, added)
+
+	r.Stop()
+	_, err = r.addHostToHMap("b.test")
+	require.ErrorIs(t, err, errInterrupted)
+}
+
+func TestSaveResumeConfigKeepsFileWhenNothingDispatched(t *testing.T) {
+	dir := t.TempDir()
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(dir))
+	defer func() { _ = os.Chdir(wd) }()
+	require.NoError(t, os.WriteFile(DefaultResumeFile, []byte("resume_from=x.test\nindex=7\n"), 0o644))
+
+	// interrupted while still skipping the hosts a previous run completed
+	r := &Runner{options: &Options{resumeCfg: &ResumeCfg{Index: 7, currentIndex: 3, current: "c.test"}}}
+	require.NoError(t, r.SaveResumeConfig())
+	b, err := os.ReadFile(DefaultResumeFile)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "index=7")
+
+	r.options.resumeCfg.currentIndex = 9
+	r.options.resumeCfg.current = "i.test"
+	require.NoError(t, r.SaveResumeConfig())
+	b, err = os.ReadFile(DefaultResumeFile)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "index=9")
 }

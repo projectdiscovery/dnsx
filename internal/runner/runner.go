@@ -300,11 +300,13 @@ func (r *Runner) InputWorkerStream() (err error) {
 
 func (r *Runner) InputWorker() {
 	r.hm.Scan(func(k, _ []byte) error {
+		// a non-nil return ends the scan, so a stop does not walk the rest of
+		// a large host map before the checkpoint is saved
+		if r.stopped() {
+			return errInterrupted
+		}
 		if r.options.ShowStatistics {
 			r.stats.IncrementCounter("requests", len(r.dnsx.Options.QuestionTypes))
-		}
-		if r.stopped() {
-			return nil
 		}
 		item := string(k)
 		cfg := r.options.resumeCfg
@@ -322,11 +324,15 @@ func (r *Runner) InputWorker() {
 				cfg.currentIndex++
 			}
 		case <-r.stop:
+			return errInterrupted
 		}
 		return nil
 	})
 	close(r.workerchan)
 }
+
+// errInterrupted ends input preparation or dispatch after Stop.
+var errInterrupted = errors.New("interrupted")
 
 func (r *Runner) prepareInput() (retErr error) {
 	// Cancel input producers on every return. An early error leaves their
@@ -359,9 +365,20 @@ func (r *Runner) prepareInput() (retErr error) {
 		defer func() {
 			retErr = errors.Join(retErr, os.Remove(r.tmpStdinFile))
 		}()
-		_, copyErr := io.Copy(stdinFile, os.Stdin)
-		if err := errors.Join(copyErr, stdinFile.Close()); err != nil {
-			return err
+		// copy in the background so an interrupt does not wait for stdin to
+		// reach EOF; the copy is abandoned and the process exits afterwards
+		copyDone := make(chan error, 1)
+		go func() {
+			_, err := io.Copy(stdinFile, os.Stdin)
+			copyDone <- err
+		}()
+		select {
+		case copyErr := <-copyDone:
+			if err := errors.Join(copyErr, stdinFile.Close()); err != nil {
+				return err
+			}
+		case <-r.stop:
+			return errInterrupted
 		}
 	} else if hasStdin {
 		hasStdin = false
@@ -582,6 +599,9 @@ func streamIPNets(cidrs []*net.IPNet) chan string {
 // addHostToHMap inserts a single host into the hybrid map, deduplicating, and
 // reports whether it was newly added (used to count the exact number of targets).
 func (r *Runner) addHostToHMap(host string) (bool, error) {
+	if r.stopped() {
+		return false, errInterrupted
+	}
 	// inputs that resolve to the same host (host:80, host:443, host/path,
 	// https://host/a) must count and be queried once, so dedupe on that host
 	host = inputHost(host)
@@ -715,6 +735,11 @@ func (r *Runner) RemoveResumeConfig() error {
 }
 
 func (r *Runner) SaveResumeConfig() error {
+	// stopped before getting past the saved position (or before any host was
+	// dispatched): keep the existing resume file instead of moving it back
+	if r.options.resumeCfg.currentIndex <= r.options.resumeCfg.Index {
+		return nil
+	}
 	var resumeCfg ResumeCfg
 	resumeCfg.Index = r.options.resumeCfg.currentIndex
 	resumeCfg.ResumeFrom = r.options.resumeCfg.current
@@ -731,6 +756,9 @@ func (r *Runner) Run() error {
 
 func (r *Runner) run() error {
 	err := r.prepareInput()
+	if errors.Is(err, errInterrupted) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
