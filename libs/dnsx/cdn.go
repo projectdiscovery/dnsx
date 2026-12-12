@@ -9,19 +9,23 @@ import (
 	iputil "github.com/projectdiscovery/utils/ip"
 )
 
-// CdnCheck verifies if the given ip is part of Cdn ranges
+// CdnCheck verifies if the given ip is part of Cdn ranges. The addresses are
+// resolved with the client's own resolvers (BaseResolvers, Proxy, Timeout)
+// like every other lookup of this package: net.LookupIP always uses the system
+// resolver, so a name only the configured resolver knows resolved nowhere and
+// the CDN was reported as absent.
 func (d *DNSX) CdnCheck(domain string) (bool, string, error) {
 	if d.cdn == nil {
 		return false, "", errors.New("cdn client not initialized")
 	}
-	ips, err := net.LookupIP(domain)
+	ips, err := d.Lookup(domain)
 	if err != nil {
 		return false, "", err
 	}
 	ipv4Ips := []net.IP{}
 	for _, ip := range ips {
-		if iputil.IsIPv4(ip) {
-			ipv4Ips = append(ipv4Ips, ip)
+		if parsed := net.ParseIP(ip); parsed != nil && iputil.IsIPv4(parsed) {
+			ipv4Ips = append(ipv4Ips, parsed)
 		}
 	}
 	return d.cdnCheckIPv4s(domain, ipv4Ips)
