@@ -55,6 +55,8 @@ type Runner struct {
 	wildcardDomainSet    *mapsutil.SyncLockMap[string, struct{}]
 	wildcards            *mapsutil.SyncLockMap[string, struct{}]
 	limiter              *ratelimit.Limiter
+	stop                 chan struct{}
+	stopOnce             sync.Once
 	hm                   *hybrid.HybridMap
 	stats                clistats.StatisticsClient
 	tmpStdinFile         string
@@ -230,6 +232,7 @@ func New(options *Options) (*Runner, error) {
 		wildcardDomainSet:    wildcardDomainSet,
 		wildcards:            mapsutil.NewSyncLockMap[string, struct{}](),
 		limiter:              limiter,
+		stop:                 make(chan struct{}),
 		hm:                   hm,
 		stats:                stats,
 		aurora:               aurora.New(aurora.WithColors(!options.NoColor)),
@@ -300,15 +303,26 @@ func (r *Runner) InputWorker() {
 		if r.options.ShowStatistics {
 			r.stats.IncrementCounter("requests", len(r.dnsx.Options.QuestionTypes))
 		}
-		item := string(k)
-		if r.options.resumeCfg != nil {
-			r.options.resumeCfg.current = item
-			r.options.resumeCfg.currentIndex++
-			if r.options.resumeCfg.currentIndex <= r.options.resumeCfg.Index {
-				return nil
-			}
+		if r.stopped() {
+			return nil
 		}
-		r.workerchan <- item
+		item := string(k)
+		cfg := r.options.resumeCfg
+		if cfg != nil && cfg.currentIndex < cfg.Index {
+			cfg.current = item
+			cfg.currentIndex++
+			return nil
+		}
+		// count the host only once a worker has taken it, so an interrupted
+		// scan never records a host that was not looked up
+		select {
+		case r.workerchan <- item:
+			if cfg != nil {
+				cfg.current = item
+				cfg.currentIndex++
+			}
+		case <-r.stop:
+		}
 		return nil
 	})
 	close(r.workerchan)
@@ -672,6 +686,34 @@ func makePrintCallback() func(stats clistats.StatisticsClient) interface{} {
 }
 
 // SaveResumeConfig to file
+// Stop ends input dispatch. Lookups already running finish and their results
+// are written before Run returns.
+func (r *Runner) Stop() {
+	r.stopOnce.Do(func() { close(r.stop) })
+}
+
+func (r *Runner) stopped() bool {
+	select {
+	case <-r.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// Interrupted reports whether Stop was called.
+func (r *Runner) Interrupted() bool {
+	return r.stopped()
+}
+
+// RemoveResumeConfig deletes the resume file once a resumed scan has finished.
+func (r *Runner) RemoveResumeConfig() error {
+	if !r.options.Resume || !fileutil.FileExists(DefaultResumeFile) {
+		return nil
+	}
+	return os.Remove(DefaultResumeFile)
+}
+
 func (r *Runner) SaveResumeConfig() error {
 	var resumeCfg ResumeCfg
 	resumeCfg.Index = r.options.resumeCfg.currentIndex
