@@ -24,6 +24,9 @@ func main() {
 	go func() {
 		<-c
 		if options.Stream {
+			if err := dnsxRunner.Close(); err != nil {
+				gologger.Error().Msgf("Could not close runner: %s\n", err)
+			}
 			os.Exit(1)
 		}
 		gologger.Info().Msgf("CTRL+C pressed: finishing running lookups (press again to quit now)\n")

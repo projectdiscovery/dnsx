@@ -57,11 +57,7 @@ func TestStopEndsInputPreparation(t *testing.T) {
 }
 
 func TestSaveResumeConfigKeepsFileWhenNothingDispatched(t *testing.T) {
-	dir := t.TempDir()
-	wd, err := os.Getwd()
-	require.NoError(t, err)
-	require.NoError(t, os.Chdir(dir))
-	defer func() { _ = os.Chdir(wd) }()
+	t.Chdir(t.TempDir())
 	require.NoError(t, os.WriteFile(DefaultResumeFile, []byte("resume_from=x.test\nindex=7\n"), 0o644))
 
 	// interrupted while still skipping the hosts a previous run completed

@@ -736,7 +736,6 @@ func (r *Runner) preflightOutput() error {
 	return outputFile.Close()
 }
 
-// SaveResumeConfig to file
 // Stop ends input dispatch. Lookups already running finish and their results
 // are written before Run returns.
 func (r *Runner) Stop() {
@@ -765,6 +764,7 @@ func (r *Runner) RemoveResumeConfig() error {
 	return os.Remove(DefaultResumeFile)
 }
 
+// SaveResumeConfig to file
 func (r *Runner) SaveResumeConfig() error {
 	// stopped before getting past the saved position (or before any host was
 	// dispatched): keep the existing resume file instead of moving it back
