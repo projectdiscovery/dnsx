@@ -64,7 +64,7 @@ This will display help for the tool. Here are all the switches it supports.
 
 ```console
 INPUT:
-   -l, -list string      list of sub(domains)/hosts to resolve (file or stdin)
+   -l, -list string      list of sub(domains)/hosts to resolve (file or comma separated or stdin)
    -d, -domain string    list of domain to bruteforce (file or comma separated or stdin)
    -w, -wordlist string  list of words to bruteforce (file or comma separated or stdin)
 
@@ -81,13 +81,14 @@ QUERY:
    -any                     query ANY record
    -axfr                    query AXFR
    -caa                     query CAA record
-   -recon                   query all the dns records (a,aaaa,cname,ns,txt,srv,ptr,mx,soa,axfr,caa)
+   -all, -recon             query all the dns records (a,aaaa,cname,ns,txt,srv,ptr,mx,soa,axfr,caa)
    -e, -exclude-type value  dns query type to exclude (a,aaaa,cname,ns,txt,srv,ptr,mx,soa,axfr,caa) (default none)
 
 FILTER:
-   -re, -resp          display dns response
-   -ro, -resp-only     display dns response only
-   -rc, -rcode string  filter result by dns status code (eg. -rcode noerror,servfail,refused)
+   -re, -resp                          display dns response
+   -ro, -resp-only                     display dns response only
+   -rc, -rcode string                  filter result by dns status code (eg. -rcode noerror,servfail,refused)
+   -rtf, -response-type-filter string  return entries with no records for the specified query types (e.g., a, cname)
 
 PROBE:
    -cdn  display cdn name
@@ -103,10 +104,10 @@ UPDATE:
    -duc, -disable-update-check  disable automatic dnsx update check
 
 OUTPUT:
-   -o, -output string           file to write output
-   -j, -json                    write output in JSONL(ines) format
-   -omit-raw, -or               omit raw dns response from jsonl output
-   -ot, -output-template string custom output template (e.g. -ot '{{host}} {{a}}')
+   -o, -output string            file to write output
+   -j, -json                     write output in JSONL(ines) format
+   -omit-raw, -or                omit raw dns response from jsonl output
+   -ot, -output-template string  custom output template (e.g. -ot '{{host}} {{a}}')
 
 DEBUG:
    -hc, -health-check  run diagnostic check up
@@ -121,17 +122,18 @@ OPTIMIZATION:
    -retry int                number of dns attempts to make (must be at least 1) (default 2)
    -hf, -hostsfile           use system host file
    -trace                    perform dns tracing
-   -trace-max-recursion int  Max recursion for dns trace (default 32767)
+   -trace-max-recursion int  Max recursion for dns trace (default 255)
    -resume                   resume existing scan
    -stream                   stream mode (wordlist, wildcard, stats and stop/resume will be disabled)
    -timeout value            maximum time to wait for a DNS query to complete (default 3s)
 
 CONFIGURATIONS:
-   -auth                         configure projectdiscovery cloud (pdcp) api key (default true)
+   -auth                         configure ProjectDiscovery Cloud Platform (PDCP) api key (default true)
    -r, -resolver string          list of resolvers to use (file or comma separated)
    -wt, -wildcard-threshold int  wildcard filter threshold (default 5)
    -aw, -auto-wildcard           automatically detect wildcard domains for filtering
    -wd, -wildcard-domain string  domain name for manual wildcard filtering (mutually exclusive with -auto-wildcard; other flags will be ignored - json output recommended)
+   -proxy string                 proxy to use (eg socks5://127.0.0.1:8080)
 ```
 
 ## Running dnsx
