@@ -7,6 +7,7 @@ import (
 
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/cdncheck"
+	"github.com/projectdiscovery/retryabledns/hostsfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,10 +36,7 @@ func TestCdnCheckConsidersEveryIPv4(t *testing.T) {
 // a Fastly address.
 func startCDNTestResolver(t *testing.T) string {
 	t.Helper()
-	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	server := &dns.Server{PacketConn: packetConn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+	return startCDNTestResolverWithHandler(t, dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
 		msg := new(dns.Msg)
 		msg.SetReply(r)
 		msg.Authoritative = true
@@ -49,7 +47,15 @@ func startCDNTestResolver(t *testing.T) string {
 			})
 		}
 		_ = w.WriteMsg(msg)
-	})}
+	}))
+}
+
+func startCDNTestResolverWithHandler(t *testing.T, handler dns.Handler) string {
+	t.Helper()
+	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	server := &dns.Server{PacketConn: packetConn, Handler: handler}
 	go func() {
 		_ = server.ActivateAndServe()
 	}()
@@ -86,4 +92,95 @@ func TestCdnCheckUsesConfiguredResolvers(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, matched)
 	require.Equal(t, "fastly", name)
+}
+
+// A resolver that answers A but not AAAA must still yield the IPv4 answer:
+// the AAAA timeout used to discard the good A record.
+func TestCdnCheckKeepsAWhenAAAAFails(t *testing.T) {
+	resolver := startCDNTestResolverWithHandler(t, dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		if r.Question[0].Qtype == dns.TypeAAAA {
+			return
+		}
+		msg := new(dns.Msg)
+		msg.SetReply(r)
+		msg.Authoritative = true
+		msg.Answer = append(msg.Answer, &dns.A{
+			Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.ParseIP("151.101.1.1"),
+		})
+		_ = w.WriteMsg(msg)
+	}))
+	d, err := New(Options{
+		BaseResolvers: []string{"udp:" + resolver},
+		MaxRetries:    1,
+		Timeout:       time.Second,
+		OutputCDN:     true,
+	})
+	require.NoError(t, err)
+
+	matched, name, err := d.CdnCheck("aaaa-check.invalid")
+	require.NoError(t, err, "a failed AAAA query must not hide a valid A answer")
+	require.True(t, matched)
+	require.Equal(t, "fastly", name)
+}
+
+func TestCdnCheckLookupErrorKeepsDomain(t *testing.T) {
+	t.Run("no addresses", func(t *testing.T) {
+		resolver := startCDNTestResolverWithHandler(t, dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+			msg := new(dns.Msg)
+			msg.SetReply(r)
+			msg.Rcode = dns.RcodeNameError
+			_ = w.WriteMsg(msg)
+		}))
+		d, err := New(Options{
+			BaseResolvers: []string{"udp:" + resolver},
+			MaxRetries:    1,
+			Timeout:       time.Second,
+			OutputCDN:     true,
+		})
+		require.NoError(t, err)
+
+		_, _, err = d.CdnCheck("missing-check.invalid")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "missing-check.invalid")
+	})
+
+	t.Run("query timeout", func(t *testing.T) {
+		resolver := startCDNTestResolverWithHandler(t, dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {}))
+		d, err := New(Options{
+			BaseResolvers: []string{"udp:" + resolver},
+			MaxRetries:    1,
+			Timeout:       time.Second,
+			OutputCDN:     true,
+		})
+		require.NoError(t, err)
+
+		_, _, err = d.CdnCheck("timeout-check.invalid")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "timeout-check.invalid")
+	})
+}
+
+// The CDN fallback used to call net.LookupIP, which always reads the system
+// hosts file. The client's Hostsfile option defaults to false in the CLI, so
+// the fallback must still take a hosts entry before asking the resolver.
+func TestCdnCheckPreservesHostsFile(t *testing.T) {
+	hosts, err := hostsfile.ParseDefault()
+	require.NoError(t, err)
+	if len(hosts["localhost"]) == 0 {
+		t.Skip("hosts file has no localhost entry")
+	}
+
+	d, err := New(Options{
+		BaseResolvers: []string{"udp:" + startCDNTestResolver(t)},
+		MaxRetries:    1,
+		Timeout:       time.Second,
+		OutputCDN:     true,
+		Hostsfile:     false,
+	})
+	require.NoError(t, err)
+
+	matched, _, err := d.CdnCheck("localhost")
+	require.NoError(t, err)
+	require.False(t, matched, "localhost resolves from the hosts file, not from the CDN resolver")
 }

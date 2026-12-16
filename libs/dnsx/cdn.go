@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net"
 
+	miekgdns "github.com/miekg/dns"
 	retryabledns "github.com/projectdiscovery/retryabledns"
+	"github.com/projectdiscovery/retryabledns/hostsfile"
 	iputil "github.com/projectdiscovery/utils/ip"
 )
 
@@ -18,9 +20,22 @@ func (d *DNSX) CdnCheck(domain string) (bool, string, error) {
 	if d.cdn == nil {
 		return false, "", errors.New("cdn client not initialized")
 	}
-	ips, err := d.Lookup(domain)
-	if err != nil {
-		return false, "", err
+	var ips []string
+	if iputil.IsIP(domain) {
+		ips = []string{domain}
+	} else {
+		hosts, _ := hostsfile.ParseDefault()
+		if hostIPs, ok := hosts[domain]; ok {
+			ips = hostIPs
+		} else {
+			dnsdata, err := d.dnsClient.Query(domain, miekgdns.TypeA)
+			if err != nil {
+				return false, "", fmt.Errorf("lookup %s: %w", domain, err)
+			}
+			if dnsdata != nil {
+				ips = dnsdata.A
+			}
+		}
 	}
 	ipv4Ips := []net.IP{}
 	for _, ip := range ips {
