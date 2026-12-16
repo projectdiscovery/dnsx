@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	miekgdns "github.com/miekg/dns"
@@ -18,6 +19,8 @@ type DNSX struct {
 	dnsClient *retryabledns.Client
 	Options   *Options
 	cdn       *cdncheck.Client
+	hostsOnce sync.Once
+	hosts     map[string][]string
 }
 
 // Options contains configuration options

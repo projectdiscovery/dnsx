@@ -167,8 +167,15 @@ func TestCdnCheckLookupErrorKeepsDomain(t *testing.T) {
 func TestCdnCheckPreservesHostsFile(t *testing.T) {
 	hosts, err := hostsfile.ParseDefault()
 	require.NoError(t, err)
-	if len(hosts["localhost"]) == 0 {
-		t.Skip("hosts file has no localhost entry")
+	hasIPv4 := false
+	for _, ip := range hosts["localhost"] {
+		if parsed := net.ParseIP(ip); parsed != nil && parsed.To4() != nil {
+			hasIPv4 = true
+			break
+		}
+	}
+	if !hasIPv4 {
+		t.Skip("hosts file has no IPv4 localhost entry")
 	}
 
 	d, err := New(Options{
@@ -183,4 +190,37 @@ func TestCdnCheckPreservesHostsFile(t *testing.T) {
 	matched, _, err := d.CdnCheck("localhost")
 	require.NoError(t, err)
 	require.False(t, matched, "localhost resolves from the hosts file, not from the CDN resolver")
+
+	matched, _, err = d.CdnCheck("LOCALHOST")
+	require.NoError(t, err)
+	require.False(t, matched, "hosts file lookup is case-insensitive like net.LookupIP")
+}
+
+func TestCdnCheckParsesHostsFileOnce(t *testing.T) {
+	origParse := parseHostsFile
+	parseCalls := 0
+	parseHostsFile = func() (map[string][]string, error) {
+		parseCalls++
+		return map[string][]string{"Example.COM": {"151.101.1.1"}}, nil
+	}
+	t.Cleanup(func() { parseHostsFile = origParse })
+
+	d, err := New(Options{
+		BaseResolvers: []string{"udp:127.0.0.1:1"},
+		MaxRetries:    1,
+		Timeout:       time.Second,
+		OutputCDN:     true,
+	})
+	require.NoError(t, err)
+
+	matched, name, err := d.CdnCheck("example.com")
+	require.NoError(t, err)
+	require.True(t, matched)
+	require.Equal(t, "fastly", name)
+
+	matched, name, err = d.CdnCheck("EXAMPLE.COM")
+	require.NoError(t, err)
+	require.True(t, matched)
+	require.Equal(t, "fastly", name)
+	require.Equal(t, 1, parseCalls, "the hosts file is parsed once per client")
 }

@@ -4,12 +4,29 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 
 	miekgdns "github.com/miekg/dns"
 	retryabledns "github.com/projectdiscovery/retryabledns"
 	"github.com/projectdiscovery/retryabledns/hostsfile"
 	iputil "github.com/projectdiscovery/utils/ip"
 )
+
+var parseHostsFile = hostsfile.ParseDefault
+
+// cdnHosts returns the system hosts file entries for this client, parsed once
+// and keyed by lower-case name so lookups match hostnames case-insensitively.
+func (d *DNSX) cdnHosts() map[string][]string {
+	d.hostsOnce.Do(func() {
+		parsed, _ := parseHostsFile()
+		d.hosts = make(map[string][]string, len(parsed))
+		for name, ips := range parsed {
+			key := strings.ToLower(name)
+			d.hosts[key] = append(d.hosts[key], ips...)
+		}
+	})
+	return d.hosts
+}
 
 // CdnCheck verifies if the given ip is part of Cdn ranges. The addresses are
 // resolved with the client's own resolvers (BaseResolvers, Proxy, Timeout)
@@ -23,18 +40,15 @@ func (d *DNSX) CdnCheck(domain string) (bool, string, error) {
 	var ips []string
 	if iputil.IsIP(domain) {
 		ips = []string{domain}
+	} else if hostIPs, ok := d.cdnHosts()[strings.ToLower(domain)]; ok {
+		ips = hostIPs
 	} else {
-		hosts, _ := hostsfile.ParseDefault()
-		if hostIPs, ok := hosts[domain]; ok {
-			ips = hostIPs
-		} else {
-			dnsdata, err := d.dnsClient.Query(domain, miekgdns.TypeA)
-			if err != nil {
-				return false, "", fmt.Errorf("lookup %s: %w", domain, err)
-			}
-			if dnsdata != nil {
-				ips = dnsdata.A
-			}
+		dnsdata, err := d.dnsClient.Query(domain, miekgdns.TypeA)
+		if err != nil {
+			return false, "", fmt.Errorf("lookup %s: %w", domain, err)
+		}
+		if dnsdata != nil {
+			ips = dnsdata.A
 		}
 	}
 	ipv4Ips := []net.IP{}
