@@ -2,6 +2,9 @@ package dnsx
 
 import (
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +13,13 @@ import (
 	"github.com/projectdiscovery/retryabledns/hostsfile"
 	"github.com/stretchr/testify/require"
 )
+
+func useHostsPath(t *testing.T, path string) {
+	t.Helper()
+	orig := hostsFilePath
+	hostsFilePath = func() string { return path }
+	t.Cleanup(func() { hostsFilePath = orig })
+}
 
 // A domain can resolve to several IPv4 addresses hosted by different
 // providers; checking only the first one misses a CDN when any later
@@ -194,12 +204,98 @@ func TestCdnCheckPreservesHostsFile(t *testing.T) {
 	matched, _, err = d.CdnCheck("LOCALHOST")
 	require.NoError(t, err)
 	require.False(t, matched, "hosts file lookup is case-insensitive like net.LookupIP")
+
+	matched, _, err = d.CdnCheck("LOCALHOST.")
+	require.NoError(t, err)
+	require.False(t, matched, "a trailing dot still uses the hosts file entry")
+}
+
+func TestCdnCheckHostsLookupNormalizesName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	require.NoError(t, os.WriteFile(path, []byte("127.0.0.1 zz-host.internal\n"), 0o600))
+	useHostsPath(t, path)
+
+	d, err := New(Options{
+		BaseResolvers: []string{"udp:127.0.0.1:1"},
+		MaxRetries:    1,
+		Timeout:       time.Second,
+		OutputCDN:     true,
+	})
+	require.NoError(t, err)
+
+	for _, name := range []string{"zz-host.internal", "ZZ-Host.Internal", "zz-host.internal.", "ZZ-Host.Internal."} {
+		matched, _, err := d.CdnCheck(name)
+		require.NoError(t, err, name)
+		require.False(t, matched, name)
+	}
+}
+
+func TestCdnCheckRefreshesHostsFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	require.NoError(t, os.WriteFile(path, []byte("151.101.1.1 cdn-refresh.invalid\n"), 0o600))
+	useHostsPath(t, path)
+
+	d, err := New(Options{
+		BaseResolvers: []string{"udp:127.0.0.1:1"},
+		MaxRetries:    1,
+		Timeout:       time.Second,
+		OutputCDN:     true,
+	})
+	require.NoError(t, err)
+
+	matched, name, err := d.CdnCheck("cdn-refresh.invalid")
+	require.NoError(t, err)
+	require.True(t, matched)
+	require.Equal(t, "fastly", name)
+
+	require.NoError(t, os.WriteFile(path, []byte("192.0.2.1 cdn-refresh.invalid\n"), 0o600))
+	matched, _, err = d.CdnCheck("cdn-refresh.invalid")
+	require.NoError(t, err)
+	require.False(t, matched, "an edited hosts file must replace the cached entry")
+}
+
+func TestCdnCheckRetriesHostsRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	useHostsPath(t, path)
+
+	d := &DNSX{}
+	require.Empty(t, d.cdnHosts()["cdn-retry.invalid"])
+
+	require.NoError(t, os.WriteFile(path, []byte("151.101.1.1 cdn-retry.invalid\n"), 0o600))
+	require.Equal(t, []string{"151.101.1.1"}, d.cdnHosts()["cdn-retry.invalid"])
+}
+
+func TestCdnCheckReadsHostsFilePast4096Lines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	var content strings.Builder
+	for i := 0; i < 4096; i++ {
+		content.WriteString("# filler\n")
+	}
+	content.WriteString("151.101.1.1 after-limit.invalid\n")
+	require.NoError(t, os.WriteFile(path, []byte(content.String()), 0o600))
+	useHostsPath(t, path)
+
+	d, err := New(Options{
+		BaseResolvers: []string{"udp:127.0.0.1:1"},
+		MaxRetries:    1,
+		Timeout:       time.Second,
+		OutputCDN:     true,
+	})
+	require.NoError(t, err)
+
+	matched, name, err := d.CdnCheck("after-limit.invalid")
+	require.NoError(t, err)
+	require.True(t, matched)
+	require.Equal(t, "fastly", name)
 }
 
 func TestCdnCheckParsesHostsFileOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	require.NoError(t, os.WriteFile(path, []byte("# hosts\n"), 0o600))
+	useHostsPath(t, path)
 	origParse := parseHostsFile
 	parseCalls := 0
-	parseHostsFile = func() (map[string][]string, error) {
+	parseHostsFile = func(string) (map[string][]string, error) {
 		parseCalls++
 		return map[string][]string{"Example.COM": {"151.101.1.1"}}, nil
 	}
@@ -222,5 +318,5 @@ func TestCdnCheckParsesHostsFileOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, matched)
 	require.Equal(t, "fastly", name)
-	require.Equal(t, 1, parseCalls, "the hosts file is parsed once per client")
+	require.Equal(t, 1, parseCalls, "the hosts file is parsed once per client while unchanged")
 }

@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"runtime"
 	"strings"
+	"time"
 
 	miekgdns "github.com/miekg/dns"
 	retryabledns "github.com/projectdiscovery/retryabledns"
@@ -12,19 +15,74 @@ import (
 	iputil "github.com/projectdiscovery/utils/ip"
 )
 
-var parseHostsFile = hostsfile.ParseDefault
+var (
+	hostsFilePath  = hostsfile.Path
+	parseHostsFile = readHostsFile
+)
 
-// cdnHosts returns the system hosts file entries for this client, parsed once
-// and keyed by lower-case name so lookups match hostnames case-insensitively.
-func (d *DNSX) cdnHosts() map[string][]string {
-	d.hostsOnce.Do(func() {
-		parsed, _ := parseHostsFile()
-		d.hosts = make(map[string][]string, len(parsed))
-		for name, ips := range parsed {
-			key := strings.ToLower(name)
-			d.hosts[key] = append(d.hosts[key], ips...)
+func normalizeHost(name string) string {
+	return strings.ToLower(strings.TrimSuffix(name, "."))
+}
+
+func readHostsFile(path string) (map[string][]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	hosts := make(map[string][]string)
+	for _, line := range strings.Split(string(data), "\n") {
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = line[:idx]
 		}
-	})
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		ip := fields[0]
+		for _, name := range fields[1:] {
+			key := normalizeHost(name)
+			hosts[key] = append(hosts[key], ip)
+		}
+	}
+	if _, ok := hosts["localhost"]; !ok && runtime.GOOS == "windows" {
+		if localhostIPs, err := net.LookupHost("localhost"); err == nil {
+			hosts["localhost"] = localhostIPs
+		}
+	}
+	return hosts, nil
+}
+
+// cdnHosts returns the system hosts file entries for this client, reloading
+// them when the file changes and keying names without case or a trailing dot.
+func (d *DNSX) cdnHosts() map[string][]string {
+	path := hostsFilePath()
+	d.hostsMu.Lock()
+	defer d.hostsMu.Unlock()
+
+	if info, err := os.Stat(path); err == nil && d.hosts != nil &&
+		info.ModTime().Equal(d.hostsModTime) && info.Size() == d.hostsSize {
+		return d.hosts
+	}
+	parsed, err := parseHostsFile(path)
+	if err != nil {
+		d.hosts = map[string][]string{}
+		d.hostsModTime = time.Time{}
+		d.hostsSize = -1
+		return d.hosts
+	}
+	hosts := make(map[string][]string, len(parsed))
+	for name, ips := range parsed {
+		key := normalizeHost(name)
+		hosts[key] = append(hosts[key], ips...)
+	}
+	d.hosts = hosts
+	if info, err := os.Stat(path); err == nil {
+		d.hostsModTime = info.ModTime()
+		d.hostsSize = info.Size()
+	} else {
+		d.hostsModTime = time.Time{}
+		d.hostsSize = -1
+	}
 	return d.hosts
 }
 
@@ -40,7 +98,7 @@ func (d *DNSX) CdnCheck(domain string) (bool, string, error) {
 	var ips []string
 	if iputil.IsIP(domain) {
 		ips = []string{domain}
-	} else if hostIPs, ok := d.cdnHosts()[strings.ToLower(domain)]; ok {
+	} else if hostIPs, ok := d.cdnHosts()[normalizeHost(domain)]; ok {
 		ips = hostIPs
 	} else {
 		dnsdata, err := d.dnsClient.Query(domain, miekgdns.TypeA)

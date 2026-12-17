@@ -16,11 +16,13 @@ import (
 
 // DNSX is structure to perform dns lookups
 type DNSX struct {
-	dnsClient *retryabledns.Client
-	Options   *Options
-	cdn       *cdncheck.Client
-	hostsOnce sync.Once
-	hosts     map[string][]string
+	dnsClient    *retryabledns.Client
+	Options      *Options
+	cdn          *cdncheck.Client
+	hostsMu      sync.Mutex
+	hosts        map[string][]string
+	hostsModTime time.Time
+	hostsSize    int64
 }
 
 // Options contains configuration options
