@@ -768,7 +768,7 @@ func (r *Runner) lookupAndOutput(host string) error {
 	if r.options.JSON {
 		if data, ok := r.hm.Get(host); ok {
 			var dnsData retryabledns.DNSData
-			err := dnsData.Unmarshal(data)
+			err := json.Unmarshal(data, &dnsData)
 			if err != nil {
 				return err
 			}
