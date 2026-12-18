@@ -524,3 +524,68 @@ func TestRunner_wildcardDomainFilteringJSON(t *testing.T) {
 		"shared.example.net": {"2.2.2.2"},
 	}, got)
 }
+
+func TestRunner_wildcardDomainWithADoesNotDuplicateTypeA(t *testing.T) {
+	tests := []struct {
+		name string
+		opts *Options
+		want []uint16
+	}{
+		{
+			name: "a and wd",
+			opts: &Options{WildcardDomain: "example.com", A: true, Threads: 1, Retries: 1},
+			want: []uint16{dns.TypeA},
+		},
+		{
+			name: "aaaa and wd",
+			opts: &Options{WildcardDomain: "example.com", AAAA: true, Threads: 1, Retries: 1},
+			want: []uint16{dns.TypeAAAA, dns.TypeA},
+		},
+		{
+			name: "wd only",
+			opts: &Options{WildcardDomain: "example.com", Threads: 1, Retries: 1},
+			want: []uint16{dns.TypeA},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := New(tt.opts)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, r.Close()) })
+			require.Equal(t, tt.want, r.dnsx.Options.QuestionTypes)
+		})
+	}
+}
+
+func TestRunner_wildcardDomainWithAAndAXFRKeepsResolvedHosts(t *testing.T) {
+	resolver, shutdown := startWildcardTestDNSServer(t)
+	defer shutdown()
+
+	tempDir := t.TempDir()
+	hostsFile := filepath.Join(tempDir, "hosts.txt")
+	outputFile := filepath.Join(tempDir, "output.txt")
+	require.NoError(t, os.WriteFile(hostsFile, []byte("keep.example.com\nwild1.example.com\nwild2.example.com\n"), 0644))
+
+	r, err := New(&Options{
+		Hosts:             hostsFile,
+		OutputFile:        outputFile,
+		Resolvers:         resolver,
+		Threads:           2,
+		Retries:           1,
+		Timeout:           time.Second,
+		Silent:            true,
+		NoColor:           true,
+		WildcardDomain:    "example.com",
+		WildcardThreshold: 2,
+		A:                 true,
+		AXFR:              true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+	require.NoError(t, r.Run())
+
+	output, err := os.ReadFile(outputFile)
+	require.NoError(t, err)
+	require.Equal(t, []string{"keep.example.com"}, splitOutputLines(string(output)))
+}

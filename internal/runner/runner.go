@@ -162,7 +162,7 @@ func New(options *Options) (*Runner, error) {
 
 	// If no option is specified or manual wildcard filtering has been requested, use query type A.
 	// Auto wildcard mode uses internal address probes and preserves the selected record types.
-	if len(questionTypes) == 0 || options.WildcardDomain != "" {
+	if len(questionTypes) == 0 || (options.WildcardDomain != "" && !options.A) {
 		options.A = true
 		questionTypes = append(questionTypes, dns.TypeA)
 	}
@@ -931,7 +931,7 @@ func (r *Runner) worker() {
 			}
 
 			// if the query type is only AFXR then output only if we have results (ref: https://github.com/projectdiscovery/dnsx/issues/230#issuecomment-1256659249)
-			if len(r.dnsx.Options.QuestionTypes) == 1 && !hasAxfrData && !r.options.JSON {
+			if !r.options.explicitRecordTypes && len(r.dnsx.Options.QuestionTypes) == 1 && !hasAxfrData && !r.options.JSON {
 				continue
 			}
 		}
