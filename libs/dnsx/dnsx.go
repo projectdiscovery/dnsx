@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	miekgdns "github.com/miekg/dns"
@@ -15,9 +16,13 @@ import (
 
 // DNSX is structure to perform dns lookups
 type DNSX struct {
-	dnsClient *retryabledns.Client
-	Options   *Options
-	cdn       *cdncheck.Client
+	dnsClient    *retryabledns.Client
+	Options      *Options
+	cdn          *cdncheck.Client
+	hostsMu      sync.Mutex
+	hosts        map[string][]string
+	hostsModTime time.Time
+	hostsSize    int64
 }
 
 // Options contains configuration options
