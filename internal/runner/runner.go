@@ -162,7 +162,7 @@ func New(options *Options) (*Runner, error) {
 
 	// If no option is specified or manual wildcard filtering has been requested, use query type A.
 	// Auto wildcard mode uses internal address probes and preserves the selected record types.
-	if len(questionTypes) == 0 || options.WildcardDomain != "" {
+	if len(questionTypes) == 0 || (options.WildcardDomain != "" && !options.A) {
 		options.A = true
 		questionTypes = append(questionTypes, dns.TypeA)
 	}

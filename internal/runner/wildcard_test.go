@@ -505,3 +505,36 @@ func TestRunner_DanglingCNAMEPreservesNXDOMAIN(t *testing.T) {
 	require.Contains(t, lines[0], `"status_code":"NXDOMAIN"`)
 	require.Contains(t, lines[0], `"cname":["gone.example.com"]`)
 }
+
+func TestRunner_wildcardDomainWithADoesNotDuplicateTypeA(t *testing.T) {
+	tests := []struct {
+		name string
+		opts *Options
+		want []uint16
+	}{
+		{
+			name: "a and wd",
+			opts: &Options{WildcardDomain: "example.com", A: true, Threads: 1, Retries: 1},
+			want: []uint16{dns.TypeA},
+		},
+		{
+			name: "aaaa and wd",
+			opts: &Options{WildcardDomain: "example.com", AAAA: true, Threads: 1, Retries: 1},
+			want: []uint16{dns.TypeAAAA, dns.TypeA},
+		},
+		{
+			name: "wd only",
+			opts: &Options{WildcardDomain: "example.com", Threads: 1, Retries: 1},
+			want: []uint16{dns.TypeA},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := New(tt.opts)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, r.Close()) })
+			require.Equal(t, tt.want, r.dnsx.Options.QuestionTypes)
+		})
+	}
+}
