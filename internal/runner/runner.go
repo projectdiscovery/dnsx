@@ -381,7 +381,7 @@ func (r *Runner) prepareInput() (retErr error) {
 		}
 		item := normalize(line.value)
 		switch {
-		case strings.Contains(item, "FUZZ"):
+		case r.options.WordList != "" && strings.Contains(item, "FUZZ"):
 			fuzz, err := r.preProcessArgument(ctx, r.options.WordList)
 			if err != nil {
 				return err
@@ -768,7 +768,7 @@ func (r *Runner) lookupAndOutput(host string) error {
 	if r.options.JSON {
 		if data, ok := r.hm.Get(host); ok {
 			var dnsData retryabledns.DNSData
-			err := dnsData.Unmarshal(data)
+			err := json.Unmarshal(data, &dnsData)
 			if err != nil {
 				return err
 			}

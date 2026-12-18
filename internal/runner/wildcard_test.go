@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -504,6 +505,24 @@ func TestRunner_DanglingCNAMEPreservesNXDOMAIN(t *testing.T) {
 
 	require.Contains(t, lines[0], `"status_code":"NXDOMAIN"`)
 	require.Contains(t, lines[0], `"cname":["gone.example.com"]`)
+}
+
+func TestRunner_wildcardDomainFilteringJSON(t *testing.T) {
+	lines := runWildcardTestRunnerLines(t, &Options{WildcardDomain: "example.com", JSON: true})
+	got := make(map[string][]string, len(lines))
+	for _, line := range lines {
+		var result struct {
+			Host string   `json:"host"`
+			A    []string `json:"a"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &result))
+		got[result.Host] = result.A
+	}
+	require.Equal(t, map[string][]string{
+		"example.com":        {"9.9.9.9"},
+		"keep.example.com":   {"1.1.1.1"},
+		"shared.example.net": {"2.2.2.2"},
+	}, got)
 }
 
 func TestRunner_wildcardDomainWithADoesNotDuplicateTypeA(t *testing.T) {
