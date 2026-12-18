@@ -761,3 +761,16 @@ func TestRunner_InputWorkerStreamSkipsBlankLines(t *testing.T) {
 	require.NoError(t, <-inputErr)
 	require.Equal(t, []string{"a.example.com", "b.example.com"}, got)
 }
+
+func TestRunner_prepareInput_LiteralFUZZWithoutWordlist(t *testing.T) {
+	hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = hm.Close() })
+
+	r := Runner{
+		options: &Options{Hosts: "api-FUZZ.example.com,FUZZ.example.org"},
+		hm:      hm,
+	}
+	require.NoError(t, r.prepareInput())
+	require.ElementsMatch(t, []string{"api-FUZZ.example.com", "FUZZ.example.org"}, scanHMap(t, r.hm))
+}

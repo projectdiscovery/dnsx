@@ -381,7 +381,7 @@ func (r *Runner) prepareInput() (retErr error) {
 		}
 		item := normalize(line.value)
 		switch {
-		case strings.Contains(item, "FUZZ"):
+		case r.options.WordList != "" && strings.Contains(item, "FUZZ"):
 			fuzz, err := r.preProcessArgument(ctx, r.options.WordList)
 			if err != nil {
 				return err
