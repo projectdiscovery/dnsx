@@ -538,3 +538,35 @@ func TestRunner_wildcardDomainWithADoesNotDuplicateTypeA(t *testing.T) {
 		})
 	}
 }
+
+func TestRunner_wildcardDomainWithAAndAXFRKeepsResolvedHosts(t *testing.T) {
+	resolver, shutdown := startWildcardTestDNSServer(t)
+	defer shutdown()
+
+	tempDir := t.TempDir()
+	hostsFile := filepath.Join(tempDir, "hosts.txt")
+	outputFile := filepath.Join(tempDir, "output.txt")
+	require.NoError(t, os.WriteFile(hostsFile, []byte("keep.example.com\nwild1.example.com\nwild2.example.com\n"), 0644))
+
+	r, err := New(&Options{
+		Hosts:             hostsFile,
+		OutputFile:        outputFile,
+		Resolvers:         resolver,
+		Threads:           2,
+		Retries:           1,
+		Timeout:           time.Second,
+		Silent:            true,
+		NoColor:           true,
+		WildcardDomain:    "example.com",
+		WildcardThreshold: 2,
+		A:                 true,
+		AXFR:              true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+	require.NoError(t, r.Run())
+
+	output, err := os.ReadFile(outputFile)
+	require.NoError(t, err)
+	require.Equal(t, []string{"keep.example.com"}, splitOutputLines(string(output)))
+}
