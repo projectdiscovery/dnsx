@@ -1,9 +1,12 @@
 package dnsx
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
+	miekgdns "github.com/miekg/dns"
+	"github.com/projectdiscovery/retryabledns"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,4 +27,38 @@ func TestQueryOneRequiresQuestionTypes(t *testing.T) {
 	})
 	_, err = d.QueryOne("example.com")
 	require.Error(t, err, "QueryOne with no question types must return an error, not panic")
+}
+
+func TestResponseDataJSONNilAndNonMutating(t *testing.T) {
+	var nilResp *ResponseData
+	_, err := nilResp.JSON()
+	require.Error(t, err)
+
+	withoutDNSData := &ResponseData{QueryTime: "1ms"}
+	out, err := withoutDNSData.JSON(WithoutAllRecords())
+	require.NoError(t, err)
+
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &decoded))
+	require.Equal(t, "1ms", decoded["query-time"])
+
+	rawMsg := &miekgdns.Msg{}
+	allRecs := []string{"example.com. 60 IN A 1.1.1.1"}
+	resp := &ResponseData{
+		DNSData: &retryabledns.DNSData{
+			Host:       "example.com",
+			AllRecords: allRecs,
+			RawResp:    rawMsg,
+		},
+	}
+
+	out, err = resp.JSON(WithoutAllRecords())
+	require.NoError(t, err)
+
+	decoded = nil
+	require.NoError(t, json.Unmarshal([]byte(out), &decoded))
+	_, exists := decoded["all"]
+	require.False(t, exists, "expected all records to be omitted from JSON output")
+	require.Equal(t, rawMsg, resp.DNSData.RawResp, "JSON() must not mutate caller RawResp")
+	require.Len(t, resp.DNSData.AllRecords, 1, "JSON(WithoutAllRecords()) must not mutate caller AllRecords")
 }
