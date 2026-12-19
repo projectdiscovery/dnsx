@@ -41,6 +41,8 @@ func TestNormalizeHost(t *testing.T) {
 		{"malformed url with port and space in path", "https://example.com:8443/a b", "example.com"},
 		{"malformed url with ipv6 and space in path", "https://[2001:db8::1]:8443/a b", "2001:db8::1"},
 		{"malformed url with userinfo and space in path", "https://user:pass@example.com:8443/a b", "example.com"},
+		{"bare input ending with at sign is kept", "user@", "user@"},
+		{"malformed url with empty host after userinfo", "https://user@/a b", "user@"},
 		{"malformed url with space in query", "https://example.com?q=a b", "example.com"},
 		{"malformed url with space in fragment", "https://example.com#a b", "example.com"},
 	}

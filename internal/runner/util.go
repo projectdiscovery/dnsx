@@ -101,15 +101,19 @@ func normalizeHost(item string) string {
 	if m := classlessReverseName.FindStringSubmatch(item); m != nil {
 		return m[1]
 	}
+	hasScheme := false
 	if i := strings.Index(item, "://"); i > 0 && isScheme(item[:i]) {
 		item = item[i+3:]
+		hasScheme = true
 	}
 	// Drop any path, query, or fragment component.
 	if i := strings.IndexAny(item, "/?#"); i >= 0 {
 		item = item[:i]
 	}
-	if i := strings.LastIndexByte(item, '@'); i >= 0 {
-		item = item[i+1:]
+	if hasScheme {
+		if i := strings.LastIndexByte(item, '@'); i >= 0 && i+1 < len(item) {
+			item = item[i+1:]
+		}
 	}
 	// Drop any port. SplitHostPort handles the bracketed IPv6 form; a bare
 	// IPv6 literal makes it fail, in which case the input is kept as is.
