@@ -41,6 +41,7 @@ func TestNormalizeHost(t *testing.T) {
 		{"malformed url with port and space in path", "https://example.com:8443/a b", "example.com"},
 		{"malformed url with ipv6 and space in path", "https://[2001:db8::1]:8443/a b", "2001:db8::1"},
 		{"malformed url with userinfo and space in path", "https://user:pass@example.com:8443/a b", "example.com"},
+		{"bare email address is unchanged", "admin@example.com", "admin@example.com"},
 		{"bare input ending with at sign is kept", "user@", "user@"},
 		{"malformed url with empty host after userinfo", "https://user@/a b", "user@"},
 		{"malformed url with space in query", "https://example.com?q=a b", "example.com"},
@@ -59,16 +60,16 @@ func TestInputHostMalformedURL(t *testing.T) {
 		input    string
 		expected string
 	}{
-		{"valid url", "https://example.com:8443/path", "example.com"},
-		{"url with unescaped space in path", "https://example.com/a b", "example.com"},
+		{"url with space in fragment", "https://example.com#a b", "example.com"},
 		{"url with invalid percent escape", "http://example.com/path%zz", "example.com"},
-		{"url with port and unescaped space", "https://example.com:8443/a b", "example.com"},
-		{"url with ipv6 and unescaped space", "https://[2001:db8::1]:8443/a b", "2001:db8::1"},
-		{"url with userinfo and unescaped space", "https://user:pass@example.com/a b", "example.com"},
-		{"url with space in query", "https://example.com?q=a b", "example.com"},
+		{"url with port and invalid escape", "https://example.com:8443/%zz", "example.com"},
+		{"url with ipv6 and invalid escape", "https://[2001:db8::1]:8443/%zz", "2001:db8::1"},
+		{"url with userinfo and invalid escape", "https://user:pass@example.com/%zz", "example.com"},
+		{"url with invalid escape and query", "https://example.com/%zz?q=a", "example.com"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			require.False(t, isURL(tt.input))
 			require.Equal(t, tt.expected, inputHost(tt.input))
 		})
 	}
