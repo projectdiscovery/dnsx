@@ -69,6 +69,27 @@ func inputHost(item string) string {
 // in-addr.arpa (1.0/25.2.0.192.in-addr.arpa, with or without a trailing dot).
 var classlessReverseName = regexp.MustCompile(`(?i)^((?:\d+\.)*\d+/\d+(?:\.\d+)*\.in-addr\.arpa\.?)(?::\d+)?$`)
 
+func isScheme(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		if i == 0 {
+			if !isAlpha {
+				return false
+			}
+			continue
+		}
+		isDigit := c >= '0' && c <= '9'
+		if !isAlpha && !isDigit && c != '+' && c != '-' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
 // normalizeHost reduces an input item to the bare host to resolve. Input
 // lines produced by other tools often carry a port and/or path suffix
 // (e.g. naabu prints "host:port"), which the resolver cannot answer for.
@@ -80,9 +101,15 @@ func normalizeHost(item string) string {
 	if m := classlessReverseName.FindStringSubmatch(item); m != nil {
 		return m[1]
 	}
-	// Drop any path component.
-	if i := strings.IndexByte(item, '/'); i >= 0 {
+	if i := strings.Index(item, "://"); i > 0 && isScheme(item[:i]) {
+		item = item[i+3:]
+	}
+	// Drop any path, query, or fragment component.
+	if i := strings.IndexAny(item, "/?#"); i >= 0 {
 		item = item[:i]
+	}
+	if i := strings.LastIndexByte(item, '@'); i >= 0 {
+		item = item[i+1:]
 	}
 	// Drop any port. SplitHostPort handles the bracketed IPv6 form; a bare
 	// IPv6 literal makes it fail, in which case the input is kept as is.

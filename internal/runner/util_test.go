@@ -33,10 +33,41 @@ func TestNormalizeHost(t *testing.T) {
 		{"path ending in .arpa is still a path", "example.com/login.arpa", "example.com"},
 		{"path ending in in-addr.arpa is still a path", "example.com/a/b.in-addr.arpa", "example.com"},
 		{"host with port and a path ending in .arpa", "example.com:443/x.arpa", "example.com"},
+		{"host with query", "example.com?foo=bar", "example.com"},
+		{"host with fragment", "example.com#section", "example.com"},
+		{"path containing embedded scheme", "example.com/redirect?url=https://other.com", "example.com"},
+		{"malformed url with unescaped space in path", "https://example.com/a b", "example.com"},
+		{"malformed url with invalid percent escape", "http://example.com/path%zz", "example.com"},
+		{"malformed url with port and space in path", "https://example.com:8443/a b", "example.com"},
+		{"malformed url with ipv6 and space in path", "https://[2001:db8::1]:8443/a b", "2001:db8::1"},
+		{"malformed url with userinfo and space in path", "https://user:pass@example.com:8443/a b", "example.com"},
+		{"malformed url with space in query", "https://example.com?q=a b", "example.com"},
+		{"malformed url with space in fragment", "https://example.com#a b", "example.com"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.expected, normalizeHost(tt.input))
+		})
+	}
+}
+
+func TestInputHostMalformedURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{"valid url", "https://example.com:8443/path", "example.com"},
+		{"url with unescaped space in path", "https://example.com/a b", "example.com"},
+		{"url with invalid percent escape", "http://example.com/path%zz", "example.com"},
+		{"url with port and unescaped space", "https://example.com:8443/a b", "example.com"},
+		{"url with ipv6 and unescaped space", "https://[2001:db8::1]:8443/a b", "2001:db8::1"},
+		{"url with userinfo and unescaped space", "https://user:pass@example.com/a b", "example.com"},
+		{"url with space in query", "https://example.com?q=a b", "example.com"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.expected, inputHost(tt.input))
 		})
 	}
 }
