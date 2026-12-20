@@ -766,9 +766,11 @@ func (r *Runner) RemoveResumeConfig() error {
 
 // SaveResumeConfig to file
 func (r *Runner) SaveResumeConfig() error {
-	// stopped before getting past the saved position (or before any host was
-	// dispatched): keep the existing resume file instead of moving it back
-	if r.options.resumeCfg.currentIndex <= r.options.resumeCfg.Index {
+	// a resumed scan stopped before getting past the saved position: keep the
+	// existing resume file instead of moving it back. A scan that did not load
+	// a position (Index == 0) always records its own, so it never leaves an
+	// earlier scan's file behind.
+	if r.options.resumeCfg.Index > 0 && r.options.resumeCfg.currentIndex <= r.options.resumeCfg.Index {
 		return nil
 	}
 	var resumeCfg ResumeCfg

@@ -74,3 +74,18 @@ func TestSaveResumeConfigKeepsFileWhenNothingDispatched(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(b), "index=9")
 }
+
+func TestSaveResumeConfigOverwritesStaleFileOnFreshRun(t *testing.T) {
+	t.Chdir(t.TempDir())
+	// left behind by an earlier, unrelated scan
+	require.NoError(t, os.WriteFile(DefaultResumeFile, []byte("resume_from=old.test\nindex=7\n"), 0o644))
+
+	// a new scan without -resume, interrupted before its first dispatch
+	r := &Runner{options: &Options{resumeCfg: &ResumeCfg{}}}
+	require.NoError(t, r.SaveResumeConfig())
+
+	b, err := os.ReadFile(DefaultResumeFile)
+	require.NoError(t, err)
+	require.NotContains(t, string(b), "index=7", "a later -resume would skip 7 hosts of the new scan")
+	require.Contains(t, string(b), "index=0")
+}
