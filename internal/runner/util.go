@@ -101,16 +101,20 @@ func normalizeHost(item string) string {
 	if m := classlessReverseName.FindStringSubmatch(item); m != nil {
 		return m[1]
 	}
-	hasScheme := false
+	hasAuthority := false
 	if i := strings.Index(item, "://"); i > 0 && isScheme(item[:i]) {
 		item = item[i+3:]
-		hasScheme = true
+		hasAuthority = true
+	} else if strings.HasPrefix(item, "//") {
+		// Network-path reference: an authority without a scheme.
+		item = item[2:]
+		hasAuthority = true
 	}
 	// Drop any path, query, or fragment component.
 	if i := strings.IndexAny(item, "/?#"); i >= 0 {
 		item = item[:i]
 	}
-	if hasScheme {
+	if hasAuthority {
 		if i := strings.LastIndexByte(item, '@'); i >= 0 && i+1 < len(item) {
 			item = item[i+1:]
 		}
