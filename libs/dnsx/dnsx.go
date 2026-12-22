@@ -63,14 +63,23 @@ type MarshalOption func(d *ResponseData)
 
 func WithoutAllRecords() MarshalOption {
 	return func(d *ResponseData) {
-		d.AllRecords = nil
+		if d.DNSData != nil {
+			d.AllRecords = nil
+		}
 	}
 }
 
 func (d *ResponseData) JSON(options ...MarshalOption) (string, error) {
+	if d == nil {
+		return "", errors.New("nil response data")
+	}
 	dataToMarshal := *d
-	// Always remove RawResp from JSON output as it's redundant and bloats the output
-	dataToMarshal.RawResp = nil
+	if d.DNSData != nil {
+		dnsDataCopy := *d.DNSData
+		// Always remove RawResp from JSON output as it's redundant and bloats the output
+		dnsDataCopy.RawResp = nil
+		dataToMarshal.DNSData = &dnsDataCopy
+	}
 	for _, option := range options {
 		option(&dataToMarshal)
 	}
