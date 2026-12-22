@@ -329,11 +329,14 @@ func (r *Runner) prepareInput() (retErr error) {
 		err         error
 	)
 
-	// copy stdin to a temporary file, but only when no file-based or inline input
-	// is already available -- avoids blocking forever on an empty pipe
-	hasStdin := fileutil.HasStdin()
-	hasInlineHosts := r.options.Hosts != "" && !fileutil.FileExists(r.options.Hosts) && !argumentHasStdin(r.options.Hosts)
-	if hasStdin && !fileutil.FileExists(r.options.Hosts) && r.options.Domains == "" && !hasInlineHosts {
+	// copy stdin to a temporary file, but only when an argument reads it
+	// -- avoids blocking forever on an empty pipe
+	readsStdin := func(arg string) bool {
+		return argumentHasStdin(arg) && !fileutil.FileExists(arg)
+	}
+	hasStdin := fileutil.HasStdin() && (r.options.Hosts == "" && r.options.Domains == "" ||
+		readsStdin(r.options.Hosts) || readsStdin(r.options.Domains) || readsStdin(r.options.WordList))
+	if hasStdin {
 		tmpStdinFile, err := fileutil.GetTempFileName()
 		if err != nil {
 			return err
@@ -351,8 +354,6 @@ func (r *Runner) prepareInput() (retErr error) {
 		if err := errors.Join(copyErr, stdinFile.Close()); err != nil {
 			return err
 		}
-	} else if hasStdin {
-		hasStdin = false
 	}
 
 	if r.options.Domains != "" {
