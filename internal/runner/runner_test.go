@@ -147,6 +147,22 @@ func TestRunner_fuzzInput_prepareInput(t *testing.T) {
 	require.ElementsMatch(t, expected, got, "could not match expected output")
 }
 
+func TestRunner_domainURLWordlist_prepareInput(t *testing.T) {
+	hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+	require.Nil(t, err, "could not create hybrid map")
+	defer hm.Close()
+	r := Runner{
+		options: &Options{
+			Domains:  "https://example.com/login,example.org:443",
+			WordList: "a,b",
+		},
+		hm: hm,
+	}
+	require.NoError(t, r.prepareInput())
+	expected := []string{"a.example.com", "b.example.com", "a.example.org", "b.example.org"}
+	require.ElementsMatch(t, expected, scanHMap(t, hm))
+}
+
 // TestRunner_wordlistStreamingDedup_prepareInput ensures the streamed wordlist
 // expansion still deduplicates entries (and does not buffer the whole product).
 func TestRunner_wordlistStreamingDedup_prepareInput(t *testing.T) {

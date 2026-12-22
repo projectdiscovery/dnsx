@@ -407,13 +407,14 @@ func (r *Runner) prepareInput() (retErr error) {
 			if err != nil {
 				return err
 			}
+			domain := inputHost(item)
 			// domains Cartesian product with wordlist, streamed into the
 			// hybrid map to keep memory bounded on large wordlists
 			for prefix := range prefixes {
 				if prefix.err != nil {
 					return prefix.err
 				}
-				subdomain := strings.TrimSpace(prefix.value) + "." + item
+				subdomain := strings.TrimSpace(prefix.value) + "." + domain
 				added, err := r.addHostToHMap(subdomain)
 				if err != nil {
 					return err
