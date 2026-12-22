@@ -585,6 +585,23 @@ func TestOutputRecordTypePreservesCaseForDataRecords(t *testing.T) {
 	require.Equal(t, "www.example.com", <-r.outputchan)
 }
 
+func TestOutputRecordTypeResponseLineHasNoTrailingSpace(t *testing.T) {
+	r := &Runner{
+		options:    &Options{Response: true},
+		aurora:     aurora.New(aurora.WithColors(false)),
+		outputchan: make(chan string, 10),
+	}
+	r.outputRecordType("example.com", []string{"192.0.2.1"}, "A", "", nil)
+	require.Equal(t, "example.com [A] [192.0.2.1]", <-r.outputchan)
+
+	r.outputRecordType("example.com", []string{"192.0.2.1"}, "A", "cloudflare", nil)
+	require.Equal(t, "example.com [A] [192.0.2.1] [cloudflare]", <-r.outputchan)
+
+	asn := &dnsx.AsnResponse{AsNumber: "AS13335", AsName: "CLOUDFLARENET", AsCountry: "US"}
+	r.outputRecordType("example.com", []string{"192.0.2.1"}, "A", "", asn)
+	require.Equal(t, "example.com [A] [192.0.2.1] [AS13335, CLOUDFLARENET, US]", <-r.outputchan)
+}
+
 func TestRunner_anyOutputPreservesTXTCaseAndLowercasesDomainNames(t *testing.T) {
 	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -707,7 +724,7 @@ func TestHandleOutputWritesFileWithoutColorCodes(t *testing.T) {
 
 	output, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
-	require.Equal(t, "example.com [A] [192.0.2.1] \n", string(output))
+	require.Equal(t, "example.com [A] [192.0.2.1]\n", string(output))
 }
 
 // Blank lines in the host list, domain list or wordlist used to be queried as
