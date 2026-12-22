@@ -59,6 +59,7 @@ func TestResponseDataJSONNilAndNonMutating(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &decoded))
 	_, exists := decoded["all"]
 	require.False(t, exists, "expected all records to be omitted from JSON output")
-	require.Equal(t, rawMsg, resp.DNSData.RawResp, "JSON() must not mutate caller RawResp")
-	require.Len(t, resp.DNSData.AllRecords, 1, "JSON(WithoutAllRecords()) must not mutate caller AllRecords")
+	require.NotContains(t, decoded, "raw_resp", "JSON() must strip RawResp from the output")
+	require.Equal(t, rawMsg, resp.RawResp, "JSON() must not mutate caller RawResp")
+	require.Len(t, resp.AllRecords, 1, "JSON(WithoutAllRecords()) must not mutate caller AllRecords")
 }
