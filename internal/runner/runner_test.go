@@ -774,3 +774,88 @@ func TestRunner_prepareInput_LiteralFUZZWithoutWordlist(t *testing.T) {
 	require.NoError(t, r.prepareInput())
 	require.ElementsMatch(t, []string{"api-FUZZ.example.com", "FUZZ.example.org"}, scanHMap(t, r.hm))
 }
+
+func TestRunner_prepareInput_StdinDomainsAndWordlist(t *testing.T) {
+	withPipedStdin := func(t *testing.T, content string) {
+		t.Helper()
+		pr, pw, err := os.Pipe()
+		require.NoError(t, err)
+		origStdin := os.Stdin
+		os.Stdin = pr
+		t.Cleanup(func() {
+			os.Stdin = origStdin
+			_ = pr.Close()
+		})
+		_, err = pw.WriteString(content)
+		require.NoError(t, err)
+		require.NoError(t, pw.Close())
+	}
+
+	tests := []struct {
+		name     string
+		stdin    string
+		options  *Options
+		expected []string
+	}{
+		{
+			name:     "domains from stdin with inline wordlist",
+			stdin:    "example.com\r\n\r\nexample.org\r\n",
+			options:  &Options{Domains: "-", WordList: "www,api"},
+			expected: []string{"www.example.com", "api.example.com", "www.example.org", "api.example.org"},
+		},
+		{
+			name:     "wordlist from stdin with multiple domains",
+			stdin:    "www\n\napi\n",
+			options:  &Options{Domains: "example.com,example.org", WordList: "-"},
+			expected: []string{"www.example.com", "api.example.com", "www.example.org", "api.example.org"},
+		},
+		{
+			name:     "wordlist from stdin with FUZZ placeholder",
+			stdin:    "www\ndev\n",
+			options:  &Options{Domains: "FUZZ.example.com", WordList: "-"},
+			expected: []string{"www.example.com", "dev.example.com"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withPipedStdin(t, tt.stdin)
+			hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = hm.Close() })
+
+			r := Runner{options: tt.options, hm: hm}
+			require.NoError(t, r.prepareInput())
+			require.ElementsMatch(t, tt.expected, scanHMap(t, r.hm))
+		})
+	}
+
+	t.Run("unused open pipe does not block non-stdin domains and wordlist", func(t *testing.T) {
+		pr, pw, err := os.Pipe()
+		require.NoError(t, err)
+		origStdin := os.Stdin
+		os.Stdin = pr
+		t.Cleanup(func() {
+			os.Stdin = origStdin
+			_ = pw.Close()
+			_ = pr.Close()
+		})
+
+		hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = hm.Close() })
+
+		r := Runner{options: &Options{Domains: "example.com", WordList: "www"}, hm: hm}
+		done := make(chan error, 1)
+		go func() {
+			done <- r.prepareInput()
+		}()
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+			require.ElementsMatch(t, []string{"www.example.com"}, scanHMap(t, r.hm))
+		case <-time.After(2 * time.Second):
+			t.Fatal("prepareInput blocked on an unused open stdin pipe")
+		}
+	})
+}
