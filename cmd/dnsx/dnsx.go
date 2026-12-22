@@ -22,25 +22,37 @@ func main() {
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt)
 	go func() {
-		for range c {
-			gologger.Info().Msgf("CTRL+C pressed: Exiting\n")
+		<-c
+		if options.Stream {
 			if err := dnsxRunner.Close(); err != nil {
 				gologger.Error().Msgf("Could not close runner: %s\n", err)
 			}
-			if options.ShouldSaveResume() {
-				gologger.Info().Msgf("Creating resume file: %s\n", runner.DefaultResumeFile)
-				err := dnsxRunner.SaveResumeConfig()
-				if err != nil {
-					gologger.Error().Msgf("Couldn't create resume file: %s\n", err)
-				}
-			}
 			os.Exit(1)
 		}
+		gologger.Info().Msgf("CTRL+C pressed: finishing running lookups (press again to quit now)\n")
+		dnsxRunner.Stop()
+		<-c
+		os.Exit(1)
 	}()
 
 	runErr := dnsxRunner.Run()
+	if runErr == nil {
+		if dnsxRunner.Interrupted() {
+			if options.ShouldSaveResume() {
+				gologger.Info().Msgf("Creating resume file: %s\n", runner.DefaultResumeFile)
+				if err := dnsxRunner.SaveResumeConfig(); err != nil {
+					gologger.Error().Msgf("Couldn't create resume file: %s\n", err)
+				}
+			}
+		} else if err := dnsxRunner.RemoveResumeConfig(); err != nil {
+			gologger.Error().Msgf("Couldn't remove resume file: %s\n", err)
+		}
+	}
 	closeErr := dnsxRunner.Close()
 	if err := errors.Join(runErr, closeErr); err != nil {
 		gologger.Fatal().Msgf("dnsx failed: %s\n", err)
+	}
+	if dnsxRunner.Interrupted() {
+		os.Exit(1)
 	}
 }
