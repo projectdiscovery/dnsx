@@ -150,7 +150,7 @@ func TestRunner_fuzzInput_prepareInput(t *testing.T) {
 func TestRunner_domainURLWordlist_prepareInput(t *testing.T) {
 	hm, err := hybrid.New(hybrid.DefaultDiskOptions)
 	require.Nil(t, err, "could not create hybrid map")
-	defer hm.Close()
+	defer func() { require.NoError(t, hm.Close()) }()
 	r := Runner{
 		options: &Options{
 			Domains:  "https://example.com/login,example.org:443",
