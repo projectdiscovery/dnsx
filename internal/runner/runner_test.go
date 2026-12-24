@@ -596,6 +596,11 @@ func TestOutputRecordTypePreservesCaseForDataRecords(t *testing.T) {
 	r.outputRecordType("example.com", []string{"v=spf1 include:_spf.Example.COM ~all"}, "TXT", "", nil)
 	require.Equal(t, "v=spf1 include:_spf.Example.COM ~all", <-r.outputchan)
 
+	// CAA values can hold URLs and account URIs with a case-sensitive path
+	caa := "ca.example.net; accounturi=https://ca.example.net/acct/AbC123"
+	r.outputRecordType("example.com", []string{caa}, "CAA", "", nil)
+	require.Equal(t, caa, <-r.outputchan)
+
 	// domain-name records keep the existing lowercasing
 	r.outputRecordType("Example.COM", []string{"WWW.Example.COM"}, "CNAME", "", nil)
 	require.Equal(t, "www.example.com", <-r.outputchan)
@@ -618,7 +623,7 @@ func TestOutputRecordTypeResponseLineHasNoTrailingSpace(t *testing.T) {
 	require.Equal(t, "example.com [A] [192.0.2.1] [AS13335, CLOUDFLARENET, US]", <-r.outputchan)
 }
 
-func TestRunner_anyOutputPreservesTXTCaseAndLowercasesDomainNames(t *testing.T) {
+func TestRunner_anyOutputPreservesDataCaseAndLowercasesDomainNames(t *testing.T) {
 	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)
 
@@ -631,6 +636,11 @@ func TestRunner_anyOutputPreservesTXTCaseAndLowercasesDomainNames(t *testing.T) 
 			&dns.TXT{
 				Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60},
 				Txt: []string{"v=spf1 include:_spf.Example.COM ~all"},
+			},
+			&dns.CAA{
+				Hdr:   dns.RR_Header{Name: name, Rrtype: dns.TypeCAA, Class: dns.ClassINET, Ttl: 60},
+				Tag:   "iodef",
+				Value: "https://iodef.example.com/Report/AbC",
 			},
 			&dns.MX{
 				Hdr:        dns.RR_Header{Name: name, Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 60},
@@ -677,6 +687,7 @@ func TestRunner_anyOutputPreservesTXTCaseAndLowercasesDomainNames(t *testing.T) 
 	output, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{
+		"https://iodef.example.com/Report/AbC",
 		"mail.example.com",
 		"ns1.example.com",
 		"v=spf1 include:_spf.Example.COM ~all",

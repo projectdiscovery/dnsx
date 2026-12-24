@@ -1088,8 +1088,8 @@ func (r *Runner) worker() {
 		}
 		if r.options.ANY {
 			// the merged list is printed under the ANY label, so normalize
-			// each record type here: TXT values stay as-is, the rest are
-			// lowercased like their per-type output
+			// each record type here: TXT and CAA values stay as-is, the
+			// rest are lowercased like their per-type output
 			allParsedRecords := sliceutil.Merge(
 				lowercaseRecords(dnsData.A),
 				lowercaseRecords(dnsData.AAAA),
@@ -1100,7 +1100,7 @@ func (r *Runner) worker() {
 				lowercaseRecords(dnsData.NS),
 				dnsData.TXT,
 				lowercaseRecords(dnsData.SRV),
-				lowercaseRecords(dnsData.CAA),
+				dnsData.CAA,
 			)
 			outputRecords(allParsedRecords, "ANY")
 		}
@@ -1140,9 +1140,10 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 	for _, item := range records {
 		// domain-name records are case-insensitive and lowercased for
 		// consistent output, but data records like TXT are opaque,
-		// case-sensitive values (SPF, DKIM, verification tokens); ANY
-		// values are normalized per record type before they get here
-		if queryType != "TXT" && queryType != "ANY" {
+		// case-sensitive values (SPF, DKIM, verification tokens), and so
+		// are the URLs and account URIs in CAA; ANY values are normalized
+		// per record type before they get here
+		if queryType != "TXT" && queryType != "CAA" && queryType != "ANY" {
 			item = strings.ToLower(item)
 		}
 		if r.options.ResponseOnly {
