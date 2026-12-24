@@ -67,6 +67,14 @@ func TestSaveResumeConfigKeepsFileWhenNothingDispatched(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(b), "index=7")
 
+	// stopped while offering the first host after the skip
+	r.options.resumeCfg.currentIndex = 7
+	r.options.resumeCfg.current = "g.test"
+	require.NoError(t, r.SaveResumeConfig())
+	b, err = os.ReadFile(DefaultResumeFile)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "resume_from=x.test")
+
 	r.options.resumeCfg.currentIndex = 9
 	r.options.resumeCfg.current = "i.test"
 	require.NoError(t, r.SaveResumeConfig())
@@ -88,4 +96,64 @@ func TestSaveResumeConfigOverwritesStaleFileOnFreshRun(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(b), "index=7", "a later -resume would skip 7 hosts of the new scan")
 	require.Contains(t, string(b), "index=0")
+}
+
+func TestSaveResumeConfigStepsBackToUnfinishedHosts(t *testing.T) {
+	t.Chdir(t.TempDir())
+	hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+	require.NoError(t, err)
+	defer func() { _ = hm.Close() }()
+	for _, host := range []string{"a.test", "b.test", "c.test", "d.test"} {
+		require.NoError(t, hm.Set(host, nil))
+	}
+
+	r := &Runner{
+		hm:         hm,
+		options:    &Options{resumeCfg: &ResumeCfg{}},
+		workerchan: make(chan string),
+		stop:       make(chan struct{}),
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.InputWorker()
+	}()
+
+	// three workers take a, b and c; a finishes, b and c are still running
+	for _, host := range []string{"a.test", "b.test", "c.test"} {
+		require.Equal(t, host, <-r.workerchan)
+	}
+	r.releaseHost("a.test")
+	time.Sleep(50 * time.Millisecond)
+
+	// second interrupt: saved while the dispatcher runs and b, c are in flight
+	require.NoError(t, r.SaveResumeConfig())
+	b, err := os.ReadFile(DefaultResumeFile)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "index=1", "b.test and c.test must be looked up again")
+	require.Contains(t, string(b), "resume_from=b.test")
+
+	// clean stop: every running lookup finished, the exact index is kept
+	r.Stop()
+	<-done
+	r.releaseHost("b.test")
+	r.releaseHost("c.test")
+	require.NoError(t, r.SaveResumeConfig())
+	b, err = os.ReadFile(DefaultResumeFile)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "index=3")
+}
+
+func TestRemoveResumeConfigOnlyAfterResumedScan(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile(DefaultResumeFile, []byte("resume_from=x.test\nindex=7\n"), 0o644))
+
+	r := &Runner{options: &Options{}}
+	require.NoError(t, r.RemoveResumeConfig())
+	require.FileExists(t, DefaultResumeFile, "a fresh scan keeps the file")
+
+	r.options.Resume = true
+	require.NoError(t, r.RemoveResumeConfig())
+	require.NoFileExists(t, DefaultResumeFile, "a finished resumed scan removes it")
+	require.NoError(t, r.RemoveResumeConfig())
 }

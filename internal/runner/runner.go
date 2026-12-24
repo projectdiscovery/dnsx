@@ -57,6 +57,8 @@ type Runner struct {
 	limiter              *ratelimit.Limiter
 	stop                 chan struct{}
 	stopOnce             sync.Once
+	resumeMu             sync.Mutex
+	inflight             map[string]int
 	hm                   *hybrid.HybridMap
 	stats                clistats.StatisticsClient
 	tmpStdinFile         string
@@ -307,10 +309,18 @@ func (r *Runner) InputWorker() {
 		}
 		item := string(k)
 		cfg := r.options.resumeCfg
-		if cfg != nil && cfg.currentIndex < cfg.Index {
-			cfg.current = item
-			cfg.currentIndex++
-			return nil
+		if cfg != nil {
+			r.resumeMu.Lock()
+			skip := cfg.currentIndex < cfg.Index
+			if skip {
+				cfg.current = item
+				cfg.currentIndex++
+			}
+			r.resumeMu.Unlock()
+			if skip {
+				return nil
+			}
+			r.trackHost(item, cfg)
 		}
 		// count the host only once a worker has taken it, so an interrupted
 		// scan never records a host that was not looked up
@@ -322,10 +332,13 @@ func (r *Runner) InputWorker() {
 				r.stats.IncrementCounter("requests", len(r.dnsx.Options.QuestionTypes))
 			}
 			if cfg != nil {
+				r.resumeMu.Lock()
 				cfg.current = item
 				cfg.currentIndex++
+				r.resumeMu.Unlock()
 			}
 		case <-r.stop:
+			r.releaseHost(item)
 			return errInterrupted
 		}
 		return nil
@@ -770,13 +783,47 @@ func (r *Runner) SaveResumeConfig() error {
 	// existing resume file instead of moving it back. A scan that did not load
 	// a position (Index == 0) always records its own, so it never leaves an
 	// earlier scan's file behind.
-	if r.options.resumeCfg.Index > 0 && r.options.resumeCfg.currentIndex <= r.options.resumeCfg.Index {
+	index, from := r.resumePosition()
+	if r.options.resumeCfg.Index > 0 && index <= r.options.resumeCfg.Index {
 		return nil
 	}
 	var resumeCfg ResumeCfg
-	resumeCfg.Index = r.options.resumeCfg.currentIndex
-	resumeCfg.ResumeFrom = r.options.resumeCfg.current
+	resumeCfg.Index = index
+	resumeCfg.ResumeFrom = from
 	return goconfig.Save(resumeCfg, DefaultResumeFile)
+}
+
+// trackHost records the position of a host about to be offered to a worker.
+func (r *Runner) trackHost(host string, cfg *ResumeCfg) {
+	r.resumeMu.Lock()
+	defer r.resumeMu.Unlock()
+	if r.inflight == nil {
+		r.inflight = make(map[string]int)
+	}
+	r.inflight[host] = cfg.currentIndex
+}
+
+// releaseHost marks a host as finished or never taken.
+func (r *Runner) releaseHost(host string) {
+	r.resumeMu.Lock()
+	defer r.resumeMu.Unlock()
+	delete(r.inflight, host)
+}
+
+// resumePosition returns the position to resume from: the position of the
+// oldest host still being looked up, or the number of dispatched hosts when
+// none is. No unfinished host lies before it, so a -resume never skips one.
+func (r *Runner) resumePosition() (int, string) {
+	r.resumeMu.Lock()
+	defer r.resumeMu.Unlock()
+	cfg := r.options.resumeCfg
+	index, from := cfg.currentIndex, cfg.current
+	for host, pos := range r.inflight {
+		if pos < index {
+			index, from = pos, host
+		}
+	}
+	return index, from
 }
 
 func (r *Runner) Run() error {
@@ -940,7 +987,12 @@ func (r *Runner) recordWorkerError(err error) {
 
 func (r *Runner) worker() {
 	defer r.wgresolveworkers.Done()
+	// the host this worker is looking up, released when it is done with it
+	var held string
+	defer func() { r.releaseHost(held) }()
 	for domain := range r.workerchan {
+		r.releaseHost(held)
+		held = domain
 		domain = inputHost(domain)
 		r.limiter.Take()
 		dnsData := dnsx.ResponseData{}

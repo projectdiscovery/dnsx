@@ -21,29 +21,12 @@ func main() {
 	// Setup graceful exits
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt)
-	go func() {
-		<-c
-		if options.Stream {
-			if err := dnsxRunner.Close(); err != nil {
-				gologger.Error().Msgf("Could not close runner: %s\n", err)
-			}
-			os.Exit(1)
-		}
-		gologger.Info().Msgf("CTRL+C pressed: finishing running lookups (press again to quit now)\n")
-		dnsxRunner.Stop()
-		<-c
-		os.Exit(1)
-	}()
+	go handleInterrupts(c, dnsxRunner, options, os.Exit)
 
 	runErr := dnsxRunner.Run()
 	if runErr == nil {
 		if dnsxRunner.Interrupted() {
-			if options.ShouldSaveResume() {
-				gologger.Info().Msgf("Creating resume file: %s\n", runner.DefaultResumeFile)
-				if err := dnsxRunner.SaveResumeConfig(); err != nil {
-					gologger.Error().Msgf("Couldn't create resume file: %s\n", err)
-				}
-			}
+			saveResume(dnsxRunner, options)
 		} else if err := dnsxRunner.RemoveResumeConfig(); err != nil {
 			gologger.Error().Msgf("Couldn't remove resume file: %s\n", err)
 		}
@@ -54,5 +37,45 @@ func main() {
 	}
 	if dnsxRunner.Interrupted() {
 		os.Exit(1)
+	}
+}
+
+// interruptible is the part of the runner the interrupt handler drives.
+type interruptible interface {
+	Stop()
+	SaveResumeConfig() error
+	Close() error
+}
+
+// handleInterrupts stops dispatch on the first interrupt. A second interrupt
+// exits at once, still writing the resume file and closing the runner.
+func handleInterrupts(c <-chan os.Signal, r interruptible, options *runner.Options, exit func(int)) {
+	<-c
+	if options.Stream {
+		closeRunner(r)
+		exit(1)
+		return
+	}
+	gologger.Info().Msgf("CTRL+C pressed: finishing running lookups (press again to quit now)\n")
+	r.Stop()
+	<-c
+	saveResume(r, options)
+	closeRunner(r)
+	exit(1)
+}
+
+func saveResume(r interruptible, options *runner.Options) {
+	if !options.ShouldSaveResume() {
+		return
+	}
+	gologger.Info().Msgf("Creating resume file: %s\n", runner.DefaultResumeFile)
+	if err := r.SaveResumeConfig(); err != nil {
+		gologger.Error().Msgf("Couldn't create resume file: %s\n", err)
+	}
+}
+
+func closeRunner(r interruptible) {
+	if err := r.Close(); err != nil {
+		gologger.Error().Msgf("Could not close runner: %s\n", err)
 	}
 }
