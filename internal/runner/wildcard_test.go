@@ -85,6 +85,7 @@ func TestRunner_wildcardDomainFilteringNormalizesInput(t *testing.T) {
 func TestNormalizeWildcardDomain(t *testing.T) {
 	require.Equal(t, "example.com", normalizeWildcardDomain("*.Example.COM."))
 	require.Equal(t, "", normalizeWildcardDomain("*."))
+	require.Equal(t, "xn--mnchen-3ya.de", normalizeWildcardDomain("*.München.de"))
 }
 
 func TestRunner_autoWildcardFiltersByRoot(t *testing.T) {

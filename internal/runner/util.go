@@ -7,9 +7,11 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	fileutil "github.com/projectdiscovery/utils/file"
 	iputil "github.com/projectdiscovery/utils/ip"
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -59,9 +61,27 @@ func extractDomain(URL string) string {
 // inputHost returns the host that the worker resolves for an input line.
 func inputHost(item string) string {
 	if isURL(item) {
-		return extractDomain(item)
+		return hostToASCII(extractDomain(item))
 	}
-	return normalizeHost(item)
+	return hostToASCII(normalizeHost(item))
+}
+
+// idnaProfile maps names like a browser does, but accepts the underscore of
+// service labels (_dmarc.münchen.de).
+var idnaProfile = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false))
+
+// hostToASCII converts an internationalized name to the punycode form stored
+// in the DNS. ASCII names and names that can't be converted are kept as is.
+func hostToASCII(host string) string {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= utf8.RuneSelf {
+			if ascii, err := idnaProfile.ToASCII(host); err == nil {
+				return ascii
+			}
+			break
+		}
+	}
+	return host
 }
 
 // classlessReverseName matches an RFC 2317 classless reverse name, with an

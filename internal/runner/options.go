@@ -354,7 +354,7 @@ func normalizeWildcardDomain(domain string) string {
 	domain = strings.TrimSpace(strings.ToLower(domain))
 	domain = strings.TrimPrefix(domain, "*.")
 	domain = strings.TrimSuffix(domain, ".")
-	return domain
+	return hostToASCII(domain)
 }
 
 func normalizeAndValidateWildcardDomain(raw string) (string, error) {
