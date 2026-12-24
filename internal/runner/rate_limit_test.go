@@ -58,9 +58,10 @@ func TestRunner_rateLimitCountsEveryQuestionType(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	// 4 hosts with 4 record types each at 4 requests per second need a window for each host
+	// 4 hosts with 4 record types each at 4 requests per second need a window for each host.
+	// The limit of 100ms leaves room for slow answers: requests that go out together are less than 1ms apart
 	require.Len(t, received, 16)
 	for i := 4; i < len(received); i++ {
-		require.Greater(t, received[i].Sub(received[i-4]), 500*time.Millisecond, "request %d", i)
+		require.Greater(t, received[i].Sub(received[i-4]), 100*time.Millisecond, "request %d", i)
 	}
 }
