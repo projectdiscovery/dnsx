@@ -36,7 +36,7 @@ func TestRunner_rateLimitCountsEveryQuestionType(t *testing.T) {
 
 	tempDir := t.TempDir()
 	hostsFile := filepath.Join(tempDir, "hosts.txt")
-	require.NoError(t, os.WriteFile(hostsFile, []byte("a.example.com\nb.example.com\n"), 0644))
+	require.NoError(t, os.WriteFile(hostsFile, []byte("a.example.com\nb.example.com\nc.example.com\nd.example.com\n"), 0644))
 
 	runner, err := New(&Options{
 		Hosts:      hostsFile,
@@ -47,7 +47,7 @@ func TestRunner_rateLimitCountsEveryQuestionType(t *testing.T) {
 		MX:         true,
 		TXT:        true,
 		RateLimit:  4,
-		Threads:    2,
+		Threads:    4,
 		Retries:    1,
 		Timeout:    time.Second,
 		Silent:     true,
@@ -58,7 +58,9 @@ func TestRunner_rateLimitCountsEveryQuestionType(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	// 2 hosts with 4 record types each at 4 requests per second need a second window
-	require.Len(t, received, 8)
-	require.Greater(t, received[7].Sub(received[0]), 500*time.Millisecond)
+	// 4 hosts with 4 record types each at 4 requests per second need a window for each host
+	require.Len(t, received, 16)
+	for i := 4; i < len(received); i++ {
+		require.Greater(t, received[i].Sub(received[i-4]), 500*time.Millisecond, "request %d", i)
+	}
 }

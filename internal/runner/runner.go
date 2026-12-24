@@ -55,6 +55,7 @@ type Runner struct {
 	wildcardDomainSet    *mapsutil.SyncLockMap[string, struct{}]
 	wildcards            *mapsutil.SyncLockMap[string, struct{}]
 	limiter              *ratelimit.Limiter
+	limiterMu            sync.Mutex
 	hm                   *hybrid.HybridMap
 	stats                clistats.StatisticsClient
 	tmpStdinFile         string
@@ -872,10 +873,13 @@ func (r *Runner) worker() {
 	defer r.wgresolveworkers.Done()
 	for domain := range r.workerchan {
 		domain = inputHost(domain)
-		// one DNS request is sent for each question type
+		// one DNS request is sent for each question type. The lock keeps the workers from
+		// each collecting a part of their tokens and then sending all at the same time
+		r.limiterMu.Lock()
 		for range r.dnsx.QuestionTypesFor(domain) {
 			r.limiter.Take()
 		}
+		r.limiterMu.Unlock()
 		dnsData := dnsx.ResponseData{}
 		// Ignoring errors as partial results are still good
 		queryStart := time.Now()
