@@ -157,19 +157,21 @@ func (d *DNSX) QueryOne(hostname string) (*retryabledns.DNSData, error) {
 	return d.dnsClient.Query(hostname, d.Options.QuestionTypes[0])
 }
 
+// QuestionTypesFor returns the question types QueryMultiple sends for the hostname
+func (d *DNSX) QuestionTypesFor(hostname string) []uint16 {
+	if !d.Options.QueryAll {
+		return d.Options.QuestionTypes
+	}
+	// Omit PTR queries unless the input is an IP address to decrease execution time, as PTR queries can lead to timeouts.
+	if iputil.IsIP(hostname) {
+		return []uint16{miekgdns.TypePTR}
+	}
+	return sliceutil.PruneEqual(d.Options.QuestionTypes, miekgdns.TypePTR)
+}
+
 // QueryMultiple performs a DNS question of the specified types and returns raw responses
 func (d *DNSX) QueryMultiple(hostname string) (*retryabledns.DNSData, error) {
-	// Omit PTR queries unless the input is an IP address to decrease execution time, as PTR queries can lead to timeouts.
-	filteredQuestionTypes := d.Options.QuestionTypes
-	if d.Options.QueryAll {
-		isIP := iputil.IsIP(hostname)
-		if !isIP {
-			filteredQuestionTypes = sliceutil.PruneEqual(filteredQuestionTypes, miekgdns.TypePTR)
-		} else {
-			filteredQuestionTypes = []uint16{miekgdns.TypePTR}
-		}
-	}
-	return d.dnsClient.QueryMultiple(hostname, filteredQuestionTypes)
+	return d.dnsClient.QueryMultiple(hostname, d.QuestionTypesFor(hostname))
 }
 
 // Trace performs a DNS trace of the specified types and returns raw responses

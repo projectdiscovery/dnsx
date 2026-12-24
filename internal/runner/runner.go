@@ -872,7 +872,10 @@ func (r *Runner) worker() {
 	defer r.wgresolveworkers.Done()
 	for domain := range r.workerchan {
 		domain = inputHost(domain)
-		r.limiter.Take()
+		// one DNS request is sent for each question type
+		for range r.dnsx.QuestionTypesFor(domain) {
+			r.limiter.Take()
+		}
 		dnsData := dnsx.ResponseData{}
 		// Ignoring errors as partial results are still good
 		queryStart := time.Now()
