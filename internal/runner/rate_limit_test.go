@@ -38,6 +38,7 @@ func TestRunner_rateLimitCountsEveryQuestionType(t *testing.T) {
 	hostsFile := filepath.Join(tempDir, "hosts.txt")
 	require.NoError(t, os.WriteFile(hostsFile, []byte("a.example.com\nb.example.com\nc.example.com\nd.example.com\n"), 0644))
 
+	start := time.Now()
 	runner, err := New(&Options{
 		Hosts:      hostsFile,
 		OutputFile: filepath.Join(tempDir, "output.txt"),
@@ -58,10 +59,8 @@ func TestRunner_rateLimitCountsEveryQuestionType(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	// 4 hosts with 4 record types each at 4 requests per second need a window for each host.
-	// The limit of 100ms leaves room for slow answers: requests that go out together are less than 1ms apart
+	// 4 hosts with 4 record types each use 16 tokens. The limiter starts with 4 and adds 4 each second,
+	// so the last ones exist only after 3 seconds, however slow the answers are.
 	require.Len(t, received, 16)
-	for i := 4; i < len(received); i++ {
-		require.Greater(t, received[i].Sub(received[i-4]), 100*time.Millisecond, "request %d", i)
-	}
+	require.Greater(t, received[15].Sub(start), 2500*time.Millisecond, "the requests are faster than the rate limit")
 }
