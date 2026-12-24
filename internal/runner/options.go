@@ -11,6 +11,7 @@ import (
 
 	"github.com/logrusorgru/aurora/v4"
 	"github.com/miekg/dns"
+	asnmap "github.com/projectdiscovery/asnmap/libs"
 	"github.com/projectdiscovery/goconfig"
 	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/gologger"
@@ -27,8 +28,6 @@ const (
 	// maxRcode is the largest value an extended 12 bit DNS response code can hold
 	maxRcode = 4095
 )
-
-var PDCPApiKey string
 
 type Options struct {
 	Resolvers             string
@@ -236,19 +235,7 @@ func ParseOptions() *Options {
 		gologger.Fatal().Msgf("%s\n", err)
 	}
 
-	// api key hierarchy: cli flag > env var > .pdcp/credential file
-	if options.PdcpAuth == "true" {
-		AuthWithPDCP()
-	} else if len(options.PdcpAuth) == 36 {
-		PDCPApiKey = options.PdcpAuth
-		ph := pdcp.PDCPCredHandler{}
-		if _, err := ph.GetCreds(); err == pdcp.ErrNoCreds {
-			apiServer := env.GetEnvOrDefault("PDCP_API_SERVER", pdcp.DefaultApiServer)
-			if validatedCreds, err := ph.ValidateAPIKey(PDCPApiKey, apiServer, "dnsx"); err == nil {
-				_ = ph.SaveCreds(validatedCreds)
-			}
-		}
-	}
+	options.configurePDCPAuth()
 
 	options.configureOutput()
 	showBanner()
@@ -516,6 +503,22 @@ func (options *Options) configureQueryOptions() {
 	for _, et := range options.ExcludeType {
 		if val, ok := queryMap[et]; ok {
 			*val = false
+		}
+	}
+}
+
+func (options *Options) configurePDCPAuth() {
+	// api key hierarchy: cli flag > env var > .pdcp/credential file
+	if options.PdcpAuth == "true" {
+		AuthWithPDCP()
+	} else if len(options.PdcpAuth) == 36 {
+		asnmap.PDCPApiKey = options.PdcpAuth
+		ph := pdcp.PDCPCredHandler{}
+		if _, err := ph.GetCreds(); err == pdcp.ErrNoCreds {
+			apiServer := env.GetEnvOrDefault("PDCP_API_SERVER", pdcp.DefaultApiServer)
+			if validatedCreds, err := ph.ValidateAPIKey(options.PdcpAuth, apiServer, "dnsx"); err == nil {
+				_ = ph.SaveCreds(validatedCreds)
+			}
 		}
 	}
 }
