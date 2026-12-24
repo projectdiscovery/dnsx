@@ -83,3 +83,79 @@ func TestRunner_hostOutputPrintsEachHostOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestRunner_axfrOutputPrintsHostWithoutARecord(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	resolver := listener.Addr().String()
+	packetConn, err := net.ListenPacket("udp", resolver)
+	require.NoError(t, err)
+
+	zone := make([]dns.RR, 0, 3)
+	for _, record := range []string{
+		"example.com. 60 IN SOA ns1.example.com. admin.example.com. 1 2 3 4 5",
+		"www.example.com. 60 IN A 192.0.2.1",
+		"example.com. 60 IN SOA ns1.example.com. admin.example.com. 1 2 3 4 5",
+	} {
+		rr, err := dns.NewRR(record)
+		require.NoError(t, err)
+		zone = append(zone, rr)
+	}
+	// only example.com can be transferred, and no name answers other questions
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		msg := new(dns.Msg)
+		msg.SetReply(r)
+		if r.Question[0].Qtype == dns.TypeAXFR {
+			if r.Question[0].Name == "example.com." {
+				msg.Answer = zone
+			} else {
+				msg.Rcode = dns.RcodeRefused
+			}
+		}
+		_ = w.WriteMsg(msg)
+	})
+	for _, server := range []*dns.Server{
+		{Listener: listener, Handler: handler},
+		{PacketConn: packetConn, Handler: handler},
+	} {
+		go func() {
+			_ = server.ActivateAndServe()
+		}()
+		t.Cleanup(func() { _ = server.Shutdown() })
+	}
+
+	for _, tt := range []struct {
+		name     string
+		response bool
+	}{
+		{"host only", false},
+		{"with -resp", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			hostsFile := filepath.Join(tempDir, "hosts.txt")
+			outputFile := filepath.Join(tempDir, "output.txt")
+			require.NoError(t, os.WriteFile(hostsFile, []byte("example.com\nexample.org\n"), 0644))
+
+			runner, err := New(&Options{
+				AXFR:       true,
+				Response:   tt.response,
+				Hosts:      hostsFile,
+				OutputFile: outputFile,
+				Resolvers:  resolver,
+				Threads:    1,
+				Retries:    1,
+				Timeout:    time.Second,
+				Silent:     true,
+				NoColor:    true,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, runner.Close()) })
+			require.NoError(t, runner.Run())
+
+			output, err := os.ReadFile(outputFile)
+			require.NoError(t, err)
+			require.Equal(t, []string{"example.com"}, splitOutputLines(string(output)))
+		})
+	}
+}
