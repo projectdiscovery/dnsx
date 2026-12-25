@@ -1281,14 +1281,15 @@ func (r *Runner) wildcardWorker() {
 			continue
 		}
 		r.ensureWildcardRoot(job.root)
+		normalizedHost := normalizeWildcardHost(job.host)
 		if aAnswers := dnsDataAAnswers(dnsdata); len(aAnswers) > 0 {
-			if matched, _ := r.wildcardAResolver.LookupHost(job.host, aAnswers); matched {
+			if matched, _ := r.wildcardAResolver.LookupHost(normalizedHost, aAnswers); matched {
 				_ = r.wildcards.Set(job.host, struct{}{})
 				continue
 			}
 		}
 		if aaaaAnswers := dnsDataAAAAAnswers(dnsdata); len(aaaaAnswers) > 0 {
-			if matched, _ := r.wildcardAAAAResolver.LookupHost(job.host, aaaaAnswers); matched {
+			if matched, _ := r.wildcardAAAAResolver.LookupHost(normalizedHost, aaaaAnswers); matched {
 				_ = r.wildcards.Set(job.host, struct{}{})
 			}
 		}

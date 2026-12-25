@@ -362,6 +362,7 @@ func startCNAMEWildcardTestDNSServer(t *testing.T) (string, func()) {
 }
 
 func wildcardTestARecords(question string) []string {
+	question = strings.ToLower(question)
 	records := map[string][]string{
 		"example.com":        {"9.9.9.9"},
 		"keep.example.com":   {"1.1.1.1"},
@@ -380,6 +381,7 @@ func wildcardTestARecords(question string) []string {
 }
 
 func wildcardTestAAAARecords(question string) []string {
+	question = strings.ToLower(question)
 	records := map[string][]string{
 		"keepv6.example.org":  {"2001:db8::2"},
 		"v6wild1.example.org": {"2001:db8::1"},
@@ -588,4 +590,180 @@ func TestRunner_wildcardDomainWithAAndAXFRKeepsResolvedHosts(t *testing.T) {
 	output, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	require.Equal(t, []string{"keep.example.com"}, splitOutputLines(string(output)))
+}
+
+func TestRunner_autoWildcardNormalizesHostCaseAndTrailingDot(t *testing.T) {
+	resolver, shutdown := startWildcardTestDNSServer(t)
+	defer shutdown()
+
+	t.Run("list input", func(t *testing.T) {
+		results := runWildcardTestRunnerLinesWithResolver(t, resolver, []string{
+			"Example.COM",
+			"example.com.",
+			"Keep.Example.COM",
+			"keep.example.com.",
+			"Wild1.Example.COM",
+			"wild2.example.com.",
+			"KeepV6.Example.ORG",
+			"V6Wild1.Example.ORG",
+			"v6wild2.example.org.",
+		}, &Options{AutoWildcard: true})
+
+		require.ElementsMatch(t, []string{
+			"Example.COM",
+			"example.com.",
+			"Keep.Example.COM",
+			"keep.example.com.",
+			"KeepV6.Example.ORG",
+		}, results)
+	})
+
+	t.Run("domain and wordlist", func(t *testing.T) {
+		outputFile := filepath.Join(t.TempDir(), "output.txt")
+		r, err := New(&Options{
+			Domains:      "Example.COM",
+			WordList:     "keep,wild1,wild2",
+			OutputFile:   outputFile,
+			Resolvers:    resolver,
+			Threads:      4,
+			Retries:      1,
+			Timeout:      time.Second,
+			Silent:       true,
+			NoColor:      true,
+			AutoWildcard: true,
+			A:            true,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, r.Close()) })
+		require.NoError(t, r.Run())
+
+		output, err := os.ReadFile(outputFile)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"keep.Example.COM"}, splitOutputLines(string(output)))
+	})
+}
+
+func TestRunner_wildcardDomainNormalizesHostCaseAndTrailingDot(t *testing.T) {
+	t.Run("list with apex sharing wildcard IP", func(t *testing.T) {
+		packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+		require.NoError(t, err)
+
+		server := &dns.Server{PacketConn: packetConn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+			msg := new(dns.Msg)
+			msg.SetReply(r)
+			msg.Authoritative = true
+
+			rawName := r.Question[0].Name
+			question := strings.ToLower(strings.TrimSuffix(rawName, "."))
+			if r.Question[0].Qtype == dns.TypeA {
+				var ip string
+				switch {
+				case question == "keep.example.com":
+					ip = "1.1.1.1"
+				case question == "example.com" || strings.HasSuffix(question, ".example.com"):
+					ip = "2.2.2.2"
+				}
+				if ip != "" {
+					msg.Answer = append(msg.Answer, &dns.A{
+						Hdr: dns.RR_Header{Name: rawName, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+						A:   net.ParseIP(ip),
+					})
+				}
+			}
+			if len(msg.Answer) == 0 {
+				msg.Rcode = dns.RcodeNameError
+			}
+			_ = w.WriteMsg(msg)
+		})}
+		go func() {
+			_ = server.ActivateAndServe()
+		}()
+		t.Cleanup(func() {
+			_ = server.Shutdown()
+			_ = packetConn.Close()
+		})
+
+		results := runWildcardTestRunnerLinesWithResolver(t, packetConn.LocalAddr().String(), []string{
+			"Example.COM",
+			"example.com.",
+			"Keep.Example.COM",
+			"keep.example.com.",
+			"Wild1.Example.COM",
+			"wild2.example.com.",
+		}, &Options{WildcardDomain: "Example.COM", WildcardThreshold: 2, A: true})
+
+		require.ElementsMatch(t, []string{
+			"Example.COM",
+			"example.com.",
+			"Keep.Example.COM",
+			"keep.example.com.",
+		}, results)
+	})
+
+	t.Run("domain and wordlist", func(t *testing.T) {
+		resolver, shutdown := startWildcardTestDNSServer(t)
+		defer shutdown()
+
+		outputFile := filepath.Join(t.TempDir(), "output.txt")
+		r, err := New(&Options{
+			Domains:           "Example.COM",
+			WordList:          "keep,wild1,wild2",
+			OutputFile:        outputFile,
+			Resolvers:         resolver,
+			Threads:           4,
+			Retries:           1,
+			Timeout:           time.Second,
+			Silent:            true,
+			NoColor:           true,
+			WildcardDomain:    "Example.COM",
+			WildcardThreshold: 2,
+			A:                 true,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, r.Close()) })
+		require.NoError(t, r.Run())
+
+		output, err := os.ReadFile(outputFile)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"keep.Example.COM"}, splitOutputLines(string(output)))
+	})
+
+	t.Run("aaaa only", func(t *testing.T) {
+		resolver, shutdown := startWildcardTestDNSServer(t)
+		defer shutdown()
+
+		results := runWildcardTestRunnerLinesWithResolver(t, resolver, []string{
+			"KeepV6.Example.ORG",
+			"V6Wild1.Example.ORG",
+			"v6wild2.example.org.",
+		}, &Options{WildcardDomain: "Example.ORG", WildcardThreshold: 2, A: false, AAAA: true})
+
+		require.ElementsMatch(t, []string{"KeepV6.Example.ORG"}, results)
+	})
+
+	t.Run("apex guard normalizes host", func(t *testing.T) {
+		outputFile := filepath.Join(t.TempDir(), "output.txt")
+		r, err := New(&Options{
+			WildcardDomain:    "Example.COM",
+			OutputFile:        outputFile,
+			Threads:           1,
+			Retries:           1,
+			Silent:            true,
+			NoColor:           true,
+			WildcardThreshold: 10,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, r.Close()) })
+
+		for _, host := range []string{"Example.COM", "example.com."} {
+			require.NoError(t, r.hm.Set(host, []byte(`{"host":"`+host+`","a":["2.2.2.2"]}`)))
+			require.NoError(t, r.wildcards.Set(host, struct{}{}))
+		}
+
+		require.NoError(t, r.filterWildcardDomain())
+
+		output, err := os.ReadFile(outputFile)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"Example.COM", "example.com."}, splitOutputLines(string(output)))
+	})
 }

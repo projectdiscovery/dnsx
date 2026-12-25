@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
@@ -93,6 +94,10 @@ func dnsDataAAAAAnswers(data *retryabledns.DNSData) []string {
 	return data.AAAA
 }
 
+func normalizeWildcardHost(host string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+}
+
 func (r *Runner) ensureWildcardRoot(root string) {
 	if root == "" {
 		return
@@ -176,7 +181,7 @@ func (r *Runner) filterWildcardDomain() error {
 emit:
 	for _, address := range listIPs {
 		for host := range ipDomain[address] {
-			if host == r.options.WildcardDomain || !r.wildcards.Has(host) {
+			if normalizeWildcardHost(host) == r.options.WildcardDomain || !r.wildcards.Has(host) {
 				if _, ok := seen[host]; ok {
 					continue
 				}
@@ -227,6 +232,7 @@ func (r *Runner) shouldAutoFilterHost(host string, dnsdata *retryabledns.DNSData
 		return false
 	}
 	r.ensureWildcardRoot(root)
+	normalizedHost := normalizeWildcardHost(host)
 
 	aAnswers := dnsDataAAnswers(dnsdata)
 	if len(aAnswers) == 0 {
@@ -238,7 +244,7 @@ func (r *Runner) shouldAutoFilterHost(host string, dnsdata *retryabledns.DNSData
 		}
 	}
 	if len(aAnswers) > 0 {
-		if matched, _ := r.wildcardAResolver.LookupHost(host, aAnswers); matched {
+		if matched, _ := r.wildcardAResolver.LookupHost(normalizedHost, aAnswers); matched {
 			return true
 		}
 	}
@@ -253,7 +259,7 @@ func (r *Runner) shouldAutoFilterHost(host string, dnsdata *retryabledns.DNSData
 		}
 	}
 	if len(aaaaAnswers) > 0 {
-		if matched, _ := r.wildcardAAAAResolver.LookupHost(host, aaaaAnswers); matched {
+		if matched, _ := r.wildcardAAAAResolver.LookupHost(normalizedHost, aaaaAnswers); matched {
 			return true
 		}
 	}
