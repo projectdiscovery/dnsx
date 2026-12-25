@@ -87,11 +87,13 @@ func New(options *Options) (*Runner, error) {
 	if options.Stream && options.hasWildcardFiltering() {
 		return nil, errors.New("wildcard not supported in stream mode")
 	}
-	if options.ResponseTypeFilter != "" && len(options.responseTypeFilterMap) == 0 {
+	if options.ResponseTypeFilter != "" {
 		options.responseTypeFilterMap, err = parseResponseTypeFilter(options.ResponseTypeFilter)
 		if err != nil {
 			return nil, err
 		}
+	} else {
+		options.responseTypeFilterMap = nil
 	}
 
 	retryabledns.CheckInternalIPs = true

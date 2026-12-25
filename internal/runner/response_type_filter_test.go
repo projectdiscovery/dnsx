@@ -59,10 +59,25 @@ func TestHasAnyRecord(t *testing.T) {
 }
 
 func TestNewParsesResponseTypeFilter(t *testing.T) {
-	r, err := New(&Options{ResponseTypeFilter: " A, cname ", Threads: 1, Retries: 1})
+	opts := &Options{ResponseTypeFilter: " A, cname ", Threads: 1, Retries: 1}
+	r, err := New(opts)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	require.Equal(t, []string{"a", "cname"}, r.options.responseTypeFilterMap)
+
+	// Reusing *Options with a modified or cleared ResponseTypeFilter refreshes
+	// responseTypeFilterMap instead of keeping stale parsed entries.
+	opts.ResponseTypeFilter = "mx"
+	r2, err := New(opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r2.Close()) })
+	require.Equal(t, []string{"mx"}, r2.options.responseTypeFilterMap)
+
+	opts.ResponseTypeFilter = ""
+	r3, err := New(opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r3.Close()) })
+	require.Nil(t, r3.options.responseTypeFilterMap)
 
 	for _, input := range []string{"foo", "a,foo", "any"} {
 		r, err := New(&Options{ResponseTypeFilter: input, Threads: 1, Retries: 1})
