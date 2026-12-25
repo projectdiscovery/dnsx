@@ -87,6 +87,14 @@ func New(options *Options) (*Runner, error) {
 	if options.Stream && options.hasWildcardFiltering() {
 		return nil, errors.New("wildcard not supported in stream mode")
 	}
+	if options.ResponseTypeFilter != "" {
+		options.responseTypeFilterMap, err = parseResponseTypeFilter(options.ResponseTypeFilter)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		options.responseTypeFilterMap = nil
+	}
 
 	retryabledns.CheckInternalIPs = true
 
@@ -1003,8 +1011,16 @@ func (r *Runner) worker() {
 		// matching record. AXFR keeps its own full-dump contract and is left untouched.
 		// With -rcode the text output prints every host with a matching status code,
 		// records or not (e.g. NXDOMAIN), so the record-type selectors don't apply.
-		if (r.options.JSON || r.options.Raw || r.options.OutputTemplate != "") && r.options.explicitRecordTypes && !r.options.QueryAll && !r.options.AXFR && !r.options.hasRCodes && !r.hasSelectedRecord(&dnsData) {
-			continue
+		// With -rtf the text output prints any remaining record type rather than
+		// only the queried ones, so keep hosts that still have at least one record.
+		if (r.options.JSON || r.options.Raw || r.options.OutputTemplate != "") && r.options.explicitRecordTypes && !r.options.QueryAll && !r.options.AXFR && !r.options.hasRCodes {
+			if len(r.options.responseTypeFilterMap) > 0 {
+				if !hasAnyRecord(&dnsData) {
+					continue
+				}
+			} else if !r.hasSelectedRecord(&dnsData) {
+				continue
+			}
 		}
 
 		if r.options.OutputTemplate != "" {
@@ -1189,6 +1205,19 @@ func (r *Runner) hasSelectedRecord(dnsData *dnsx.ResponseData) bool {
 		return true
 	}
 	return false
+}
+
+func hasAnyRecord(dnsData *dnsx.ResponseData) bool {
+	return len(dnsData.A) > 0 ||
+		len(dnsData.AAAA) > 0 ||
+		len(dnsData.CNAME) > 0 ||
+		len(dnsData.MX) > 0 ||
+		len(dnsData.NS) > 0 ||
+		len(dnsData.SOA) > 0 ||
+		len(dnsData.TXT) > 0 ||
+		len(dnsData.SRV) > 0 ||
+		len(dnsData.CAA) > 0 ||
+		len(dnsData.PTR) > 0
 }
 
 func (r *Runner) shouldSkipRecord(dnsData *dnsx.ResponseData) bool {
