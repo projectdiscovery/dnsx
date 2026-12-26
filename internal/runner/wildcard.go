@@ -73,10 +73,19 @@ func (a *wildcardLookupAdapter) lookup(host string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if data == nil || data.StatusCodeRaw != dns.RcodeSuccess {
-		return nil, nil
+	if data == nil {
+		return nil, fmt.Errorf("no response for %s", host)
 	}
-	return a.extractor(data), nil
+	switch data.StatusCodeRaw {
+	case dns.RcodeSuccess:
+		return a.extractor(data), nil
+	case dns.RcodeNameError:
+		return nil, nil
+	default:
+		// a failed lookup (SERVFAIL, REFUSED...) doesn't tell whether the name
+		// is a wildcard; without an error it is cached as not being one
+		return nil, fmt.Errorf("lookup of %s failed: %s", host, dns.RcodeToString[data.StatusCodeRaw])
+	}
 }
 
 func dnsDataAAnswers(data *retryabledns.DNSData) []string {
