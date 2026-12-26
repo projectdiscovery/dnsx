@@ -86,6 +86,10 @@ func TestNormalizeWildcardDomain(t *testing.T) {
 	require.Equal(t, "example.com", normalizeWildcardDomain("*.Example.COM."))
 	require.Equal(t, "", normalizeWildcardDomain("*."))
 	require.Equal(t, "xn--mnchen-3ya.de", normalizeWildcardDomain("*.München.de"))
+	require.Equal(t, "example.com", normalizeWildcardDomain(" *.EXAMPLE.com. "))
+	// the wildcard domain matches the converted hosts
+	require.Equal(t, "xn--istanbul-o0e.de", normalizeWildcardDomain("*.İstanbul.de"))
+	require.Equal(t, inputHost("İstanbul.de"), normalizeWildcardDomain("İstanbul.de"))
 }
 
 func TestRunner_autoWildcardFiltersByRoot(t *testing.T) {

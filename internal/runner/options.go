@@ -351,10 +351,11 @@ func argumentHasStdin(arg string) bool {
 }
 
 func normalizeWildcardDomain(domain string) string {
-	domain = strings.TrimSpace(strings.ToLower(domain))
+	domain = strings.TrimSpace(domain)
 	domain = strings.TrimPrefix(domain, "*.")
 	domain = strings.TrimSuffix(domain, ".")
-	return hostToASCII(domain)
+	// convert before lowercasing, as inputHost does
+	return strings.ToLower(hostToASCII(domain))
 }
 
 func normalizeAndValidateWildcardDomain(raw string) (string, error) {

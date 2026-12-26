@@ -72,8 +72,9 @@ func bareHost(item string) string {
 }
 
 // idnaProfile maps names like a browser does, but accepts the underscore of
-// service labels (_dmarc.münchen.de).
-var idnaProfile = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false))
+// service labels (_dmarc.münchen.de) and hyphens in any position
+// (r3---sn-abc.münchen.de).
+var idnaProfile = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false), idna.CheckHyphens(false))
 
 // hostToASCII converts an internationalized name to the punycode form stored
 // in the DNS. ASCII names and names that can't be converted are kept as is, also
