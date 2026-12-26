@@ -2,6 +2,7 @@ package runner
 
 import (
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/clistats"
@@ -77,4 +78,30 @@ func TestPrepareInputTotalExcludesResumeSkippedHosts(t *testing.T) {
 	require.NoError(t, r.prepareInput())
 	total, _ := stats.GetCounter("total")
 	require.Equal(t, uint64(2), total, "one host below the resume index must not count toward the total")
+}
+
+func TestMakePrintCallbackHandlesZeroTotalAndNonPositiveDuration(t *testing.T) {
+	cb := makePrintCallback()
+
+	statsZero, err := clistats.New()
+	require.NoError(t, err)
+	statsZero.AddStatic("hosts", 0)
+	statsZero.AddStatic("startedAt", time.Now().Add(time.Second))
+	statsZero.AddCounter("requests", 0)
+	statsZero.AddCounter("total", 0)
+
+	gotZero := cb(statsZero).(string)
+	require.Contains(t, gotZero, "RPS: 0")
+	require.Contains(t, gotZero, "Requests: 0/0 (0%)")
+
+	statsNormal, err := clistats.New()
+	require.NoError(t, err)
+	statsNormal.AddStatic("hosts", 20)
+	statsNormal.AddStatic("startedAt", time.Now().Add(-2*time.Second))
+	statsNormal.AddCounter("requests", 10)
+	statsNormal.AddCounter("total", 20)
+
+	gotNormal := cb(statsNormal).(string)
+	require.Contains(t, gotNormal, "Requests: 10/20 (50%)")
+	require.NotContains(t, gotNormal, "9223372036854775808")
 }
