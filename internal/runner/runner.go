@@ -408,7 +408,8 @@ func (r *Runner) prepareInput() (retErr error) {
 			if err != nil {
 				return err
 			}
-			domain := inputHost(item)
+			// addHostToHMap converts the whole name
+			domain := bareHost(item)
 			// domains Cartesian product with wordlist, streamed into the
 			// hybrid map to keep memory bounded on large wordlists
 			for prefix := range prefixes {

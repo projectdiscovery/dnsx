@@ -163,6 +163,22 @@ func TestRunner_domainURLWordlist_prepareInput(t *testing.T) {
 	require.ElementsMatch(t, expected, scanHMap(t, hm))
 }
 
+func TestRunner_internationalizedWordlist_prepareInput(t *testing.T) {
+	hm, err := hybrid.New(hybrid.DefaultDiskOptions)
+	require.Nil(t, err, "could not create hybrid map")
+	defer func() { require.NoError(t, hm.Close()) }()
+	r := Runner{
+		options: &Options{
+			Domains:  "münchen.de",
+			WordList: "a,a\u200db",
+		},
+		hm: hm,
+	}
+	require.NoError(t, r.prepareInput())
+	// a zero width joiner can't be converted, so the whole name is kept
+	require.ElementsMatch(t, []string{"a.xn--mnchen-3ya.de", "a\u200db.münchen.de"}, scanHMap(t, hm))
+}
+
 // TestRunner_wordlistStreamingDedup_prepareInput ensures the streamed wordlist
 // expansion still deduplicates entries (and does not buffer the whole product).
 func TestRunner_wordlistStreamingDedup_prepareInput(t *testing.T) {
