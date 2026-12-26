@@ -59,6 +59,8 @@ type Runner struct {
 	stopOnce             sync.Once
 	resumeMu             sync.Mutex
 	inflight             map[string]int
+	runDone              atomic.Bool
+	limiterMu            sync.Mutex
 	hm                   *hybrid.HybridMap
 	stats                clistats.StatisticsClient
 	tmpStdinFile         string
@@ -166,7 +168,7 @@ func New(options *Options) (*Runner, error) {
 
 	// If no option is specified or manual wildcard filtering has been requested, use query type A.
 	// Auto wildcard mode uses internal address probes and preserves the selected record types.
-	if len(questionTypes) == 0 || options.WildcardDomain != "" {
+	if len(questionTypes) == 0 || (options.WildcardDomain != "" && !options.A) {
 		options.A = true
 		questionTypes = append(questionTypes, dns.TypeA)
 	}
@@ -362,11 +364,14 @@ func (r *Runner) prepareInput() (retErr error) {
 		err         error
 	)
 
-	// copy stdin to a temporary file, but only when no file-based or inline input
-	// is already available -- avoids blocking forever on an empty pipe
-	hasStdin := fileutil.HasStdin()
-	hasInlineHosts := r.options.Hosts != "" && !fileutil.FileExists(r.options.Hosts) && !argumentHasStdin(r.options.Hosts)
-	if hasStdin && !fileutil.FileExists(r.options.Hosts) && r.options.Domains == "" && !hasInlineHosts {
+	// copy stdin to a temporary file, but only when an argument reads it
+	// -- avoids blocking forever on an empty pipe
+	readsStdin := func(arg string) bool {
+		return argumentHasStdin(arg) && !fileutil.FileExists(arg)
+	}
+	hasStdin := fileutil.HasStdin() && (r.options.Hosts == "" && r.options.Domains == "" ||
+		readsStdin(r.options.Hosts) || readsStdin(r.options.Domains) || readsStdin(r.options.WordList))
+	if hasStdin {
 		tmpStdinFile, err := fileutil.GetTempFileName()
 		if err != nil {
 			return err
@@ -395,8 +400,6 @@ func (r *Runner) prepareInput() (retErr error) {
 		case <-r.stop:
 			return errInterrupted
 		}
-	} else if hasStdin {
-		hasStdin = false
 	}
 
 	if r.options.Domains != "" {
@@ -425,7 +428,7 @@ func (r *Runner) prepareInput() (retErr error) {
 		}
 		item := normalize(line.value)
 		switch {
-		case strings.Contains(item, "FUZZ"):
+		case r.options.WordList != "" && strings.Contains(item, "FUZZ"):
 			fuzz, err := r.preProcessArgument(ctx, r.options.WordList)
 			if err != nil {
 				return err
@@ -451,13 +454,15 @@ func (r *Runner) prepareInput() (retErr error) {
 			if err != nil {
 				return err
 			}
+			// addHostToHMap converts the whole name
+			domain := bareHost(item)
 			// domains Cartesian product with wordlist, streamed into the
 			// hybrid map to keep memory bounded on large wordlists
 			for prefix := range prefixes {
 				if prefix.err != nil {
 					return prefix.err
 				}
-				subdomain := strings.TrimSpace(prefix.value) + "." + item
+				subdomain := strings.TrimSpace(prefix.value) + "." + domain
 				added, err := r.addHostToHMap(subdomain)
 				if err != nil {
 					return err
@@ -708,8 +713,18 @@ func makePrintCallback() func(stats clistats.StatisticsClient) interface{} {
 		requests, _ := stats.GetCounter("requests")
 		total, _ := stats.GetCounter("total")
 
+		var rps uint64
+		if secs := duration.Seconds(); secs > 0 {
+			rps = uint64(float64(requests) / secs)
+		}
+		var percent uint64
+		if total > 0 {
+			//nolint:gomnd // this is not a magic number
+			percent = uint64(float64(requests) / float64(total) * 100.0)
+		}
+
 		builder.WriteString(" | RPS: ")
-		builder.WriteString(clistats.String(uint64(float64(requests) / duration.Seconds())))
+		builder.WriteString(clistats.String(rps))
 
 		builder.WriteString(" | Requests: ")
 		builder.WriteString(clistats.String(requests))
@@ -717,8 +732,7 @@ func makePrintCallback() func(stats clistats.StatisticsClient) interface{} {
 		builder.WriteString(clistats.String(total))
 		builder.WriteRune(' ')
 		builder.WriteRune('(')
-		//nolint:gomnd // this is not a magic number
-		builder.WriteString(clistats.String(uint64(float64(requests) / float64(total) * 100.0)))
+		builder.WriteString(clistats.String(percent))
 		builder.WriteRune('%')
 		builder.WriteRune(')')
 		builder.WriteRune('\n')
@@ -817,6 +831,11 @@ func (r *Runner) resumePosition() (int, string) {
 	r.resumeMu.Lock()
 	defer r.resumeMu.Unlock()
 	cfg := r.options.resumeCfg
+	// with -wd nothing is printed until every lookup is done and the wildcard
+	// filter has run, so a save from inside Run has no printed host to resume past
+	if r.options.WildcardDomain != "" && !r.runDone.Load() {
+		return cfg.Index, cfg.ResumeFrom
+	}
 	index, from := cfg.currentIndex, cfg.current
 	for host, pos := range r.inflight {
 		if pos < index {
@@ -831,6 +850,7 @@ func (r *Runner) Run() error {
 		return r.runStream()
 	}
 
+	defer r.runDone.Store(true)
 	return r.run()
 }
 
@@ -887,7 +907,7 @@ func (r *Runner) lookupAndOutput(host string) error {
 	if r.options.JSON {
 		if data, ok := r.hm.Get(host); ok {
 			var dnsData retryabledns.DNSData
-			err := dnsData.Unmarshal(data)
+			err := json.Unmarshal(data, &dnsData)
 			if err != nil {
 				return err
 			}
@@ -994,7 +1014,13 @@ func (r *Runner) worker() {
 		r.releaseHost(held)
 		held = domain
 		domain = inputHost(domain)
-		r.limiter.Take()
+		// one DNS request is sent for each question type. The lock keeps the workers from
+		// each collecting a part of their tokens and then sending all at the same time
+		r.limiterMu.Lock()
+		for range r.dnsx.QuestionTypesFor(domain) {
+			r.limiter.Take()
+		}
+		r.limiterMu.Unlock()
 		dnsData := dnsx.ResponseData{}
 		// Ignoring errors as partial results are still good
 		queryStart := time.Now()
@@ -1055,7 +1081,7 @@ func (r *Runner) worker() {
 			}
 
 			// if the query type is only AFXR then output only if we have results (ref: https://github.com/projectdiscovery/dnsx/issues/230#issuecomment-1256659249)
-			if len(r.dnsx.Options.QuestionTypes) == 1 && !hasAxfrData && !r.options.JSON {
+			if !r.options.explicitRecordTypes && len(r.dnsx.Options.QuestionTypes) == 1 && !hasAxfrData && !r.options.JSON {
 				continue
 			}
 		}
@@ -1270,7 +1296,7 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 		if r.options.ResponseOnly {
 			r.outputchan <- fmt.Sprintf("%s%s", item, details)
 		} else if r.options.Response {
-			r.outputchan <- fmt.Sprintf("%s [%s] [%s] %s", domain, r.aurora.Magenta(queryType), r.aurora.Green(item).String(), details)
+			r.outputchan <- fmt.Sprintf("%s [%s] [%s]%s", domain, r.aurora.Magenta(queryType), r.aurora.Green(item).String(), details)
 		} else {
 			// just prints out the domain if it has a record type and exit
 			r.outputchan <- fmt.Sprintf("%s%s", domain, details)

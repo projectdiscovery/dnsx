@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -84,6 +85,11 @@ func TestRunner_wildcardDomainFilteringNormalizesInput(t *testing.T) {
 func TestNormalizeWildcardDomain(t *testing.T) {
 	require.Equal(t, "example.com", normalizeWildcardDomain("*.Example.COM."))
 	require.Equal(t, "", normalizeWildcardDomain("*."))
+	require.Equal(t, "xn--mnchen-3ya.de", normalizeWildcardDomain("*.München.de"))
+	require.Equal(t, "example.com", normalizeWildcardDomain(" *.EXAMPLE.com. "))
+	// the wildcard domain matches the converted hosts
+	require.Equal(t, "xn--istanbul-o0e.de", normalizeWildcardDomain("*.İstanbul.de"))
+	require.Equal(t, inputHost("İstanbul.de"), normalizeWildcardDomain("İstanbul.de"))
 }
 
 func TestRunner_autoWildcardFiltersByRoot(t *testing.T) {
@@ -504,4 +510,87 @@ func TestRunner_DanglingCNAMEPreservesNXDOMAIN(t *testing.T) {
 
 	require.Contains(t, lines[0], `"status_code":"NXDOMAIN"`)
 	require.Contains(t, lines[0], `"cname":["gone.example.com"]`)
+}
+
+func TestRunner_wildcardDomainFilteringJSON(t *testing.T) {
+	lines := runWildcardTestRunnerLines(t, &Options{WildcardDomain: "example.com", JSON: true})
+	got := make(map[string][]string, len(lines))
+	for _, line := range lines {
+		var result struct {
+			Host string   `json:"host"`
+			A    []string `json:"a"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &result))
+		got[result.Host] = result.A
+	}
+	require.Equal(t, map[string][]string{
+		"example.com":        {"9.9.9.9"},
+		"keep.example.com":   {"1.1.1.1"},
+		"shared.example.net": {"2.2.2.2"},
+	}, got)
+}
+
+func TestRunner_wildcardDomainWithADoesNotDuplicateTypeA(t *testing.T) {
+	tests := []struct {
+		name string
+		opts *Options
+		want []uint16
+	}{
+		{
+			name: "a and wd",
+			opts: &Options{WildcardDomain: "example.com", A: true, Threads: 1, Retries: 1},
+			want: []uint16{dns.TypeA},
+		},
+		{
+			name: "aaaa and wd",
+			opts: &Options{WildcardDomain: "example.com", AAAA: true, Threads: 1, Retries: 1},
+			want: []uint16{dns.TypeAAAA, dns.TypeA},
+		},
+		{
+			name: "wd only",
+			opts: &Options{WildcardDomain: "example.com", Threads: 1, Retries: 1},
+			want: []uint16{dns.TypeA},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := New(tt.opts)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, r.Close()) })
+			require.Equal(t, tt.want, r.dnsx.Options.QuestionTypes)
+		})
+	}
+}
+
+func TestRunner_wildcardDomainWithAAndAXFRKeepsResolvedHosts(t *testing.T) {
+	resolver, shutdown := startWildcardTestDNSServer(t)
+	defer shutdown()
+
+	tempDir := t.TempDir()
+	hostsFile := filepath.Join(tempDir, "hosts.txt")
+	outputFile := filepath.Join(tempDir, "output.txt")
+	require.NoError(t, os.WriteFile(hostsFile, []byte("keep.example.com\nwild1.example.com\nwild2.example.com\n"), 0644))
+
+	r, err := New(&Options{
+		Hosts:             hostsFile,
+		OutputFile:        outputFile,
+		Resolvers:         resolver,
+		Threads:           2,
+		Retries:           1,
+		Timeout:           time.Second,
+		Silent:            true,
+		NoColor:           true,
+		WildcardDomain:    "example.com",
+		WildcardThreshold: 2,
+		A:                 true,
+		AXFR:              true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+	require.NoError(t, r.Run())
+
+	output, err := os.ReadFile(outputFile)
+	require.NoError(t, err)
+	require.Equal(t, []string{"keep.example.com"}, splitOutputLines(string(output)))
 }

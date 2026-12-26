@@ -144,6 +144,25 @@ func TestSaveResumeConfigStepsBackToUnfinishedHosts(t *testing.T) {
 	require.Contains(t, string(b), "index=3")
 }
 
+func TestSaveResumeConfigWildcardDomainKeepsLoadedPositionUntilRunEnds(t *testing.T) {
+	t.Chdir(t.TempDir())
+	// all three dispatched hosts finished, but -wd prints nothing until the filter ran
+	r := &Runner{options: &Options{
+		WildcardDomain: "example.test",
+		resumeCfg:      &ResumeCfg{currentIndex: 3, current: "c.test"},
+	}}
+	require.NoError(t, r.SaveResumeConfig())
+	b, err := os.ReadFile(DefaultResumeFile)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "index=0", "a.test to c.test were never printed")
+
+	r.runDone.Store(true)
+	require.NoError(t, r.SaveResumeConfig())
+	b, err = os.ReadFile(DefaultResumeFile)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "index=3")
+}
+
 func TestRemoveResumeConfigOnlyAfterResumedScan(t *testing.T) {
 	t.Chdir(t.TempDir())
 	require.NoError(t, os.WriteFile(DefaultResumeFile, []byte("resume_from=x.test\nindex=7\n"), 0o644))

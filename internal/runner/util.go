@@ -7,9 +7,11 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	fileutil "github.com/projectdiscovery/utils/file"
 	iputil "github.com/projectdiscovery/utils/ip"
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -58,16 +60,62 @@ func extractDomain(URL string) string {
 
 // inputHost returns the host that the worker resolves for an input line.
 func inputHost(item string) string {
+	return hostToASCII(bareHost(item))
+}
+
+// bareHost returns the host of an input line as it was written.
+func bareHost(item string) string {
 	if isURL(item) {
 		return extractDomain(item)
 	}
 	return normalizeHost(item)
 }
 
+// idnaProfile maps names like a browser does, but accepts the underscore of
+// service labels (_dmarc.münchen.de) and hyphens in any position
+// (r3---sn-abc.münchen.de).
+var idnaProfile = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false), idna.CheckHyphens(false))
+
+// hostToASCII converts an internationalized name to the punycode form stored
+// in the DNS. ASCII names and names that can't be converted are kept as is, also
+// when a fullwidth ":" or "/" would turn into a port or path separator.
+func hostToASCII(host string) string {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= utf8.RuneSelf {
+			if ascii, err := idnaProfile.ToASCII(host); err == nil && normalizeHost(ascii) == ascii {
+				return ascii
+			}
+			break
+		}
+	}
+	return host
+}
+
 // classlessReverseName matches an RFC 2317 classless reverse name, with an
 // optional port: numeric labels, one "<first>/<prefix length>" label, then
 // in-addr.arpa (1.0/25.2.0.192.in-addr.arpa, with or without a trailing dot).
 var classlessReverseName = regexp.MustCompile(`(?i)^((?:\d+\.)*\d+/\d+(?:\.\d+)*\.in-addr\.arpa\.?)(?::\d+)?$`)
+
+func isScheme(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		if i == 0 {
+			if !isAlpha {
+				return false
+			}
+			continue
+		}
+		isDigit := c >= '0' && c <= '9'
+		if !isAlpha && !isDigit && c != '+' && c != '-' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
 
 // normalizeHost reduces an input item to the bare host to resolve. Input
 // lines produced by other tools often carry a port and/or path suffix
@@ -80,9 +128,23 @@ func normalizeHost(item string) string {
 	if m := classlessReverseName.FindStringSubmatch(item); m != nil {
 		return m[1]
 	}
-	// Drop any path component.
-	if i := strings.IndexByte(item, '/'); i >= 0 {
+	hasAuthority := false
+	if i := strings.Index(item, "://"); i > 0 && isScheme(item[:i]) {
+		item = item[i+3:]
+		hasAuthority = true
+	} else if strings.HasPrefix(item, "//") {
+		// Network-path reference: an authority without a scheme.
+		item = item[2:]
+		hasAuthority = true
+	}
+	// Drop any path, query, or fragment component.
+	if i := strings.IndexAny(item, "/?#"); i >= 0 {
 		item = item[:i]
+	}
+	if hasAuthority {
+		if i := strings.LastIndexByte(item, '@'); i >= 0 && i+1 < len(item) {
+			item = item[i+1:]
+		}
 	}
 	// Drop any port. SplitHostPort handles the bracketed IPv6 form; a bare
 	// IPv6 literal makes it fail, in which case the input is kept as is.

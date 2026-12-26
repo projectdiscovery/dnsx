@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	miekgdns "github.com/miekg/dns"
@@ -15,9 +16,13 @@ import (
 
 // DNSX is structure to perform dns lookups
 type DNSX struct {
-	dnsClient *retryabledns.Client
-	Options   *Options
-	cdn       *cdncheck.Client
+	dnsClient    *retryabledns.Client
+	Options      *Options
+	cdn          *cdncheck.Client
+	hostsMu      sync.Mutex
+	hosts        map[string][]string
+	hostsModTime time.Time
+	hostsSize    int64
 }
 
 // Options contains configuration options
@@ -58,14 +63,23 @@ type MarshalOption func(d *ResponseData)
 
 func WithoutAllRecords() MarshalOption {
 	return func(d *ResponseData) {
-		d.AllRecords = nil
+		if d.DNSData != nil {
+			d.AllRecords = nil
+		}
 	}
 }
 
 func (d *ResponseData) JSON(options ...MarshalOption) (string, error) {
+	if d == nil {
+		return "", errors.New("nil response data")
+	}
 	dataToMarshal := *d
-	// Always remove RawResp from JSON output as it's redundant and bloats the output
-	dataToMarshal.RawResp = nil
+	if d.DNSData != nil {
+		dnsDataCopy := *d.DNSData
+		// Always remove RawResp from JSON output as it's redundant and bloats the output
+		dnsDataCopy.RawResp = nil
+		dataToMarshal.DNSData = &dnsDataCopy
+	}
 	for _, option := range options {
 		option(&dataToMarshal)
 	}
@@ -143,19 +157,21 @@ func (d *DNSX) QueryOne(hostname string) (*retryabledns.DNSData, error) {
 	return d.dnsClient.Query(hostname, d.Options.QuestionTypes[0])
 }
 
+// QuestionTypesFor returns the question types QueryMultiple sends for the hostname
+func (d *DNSX) QuestionTypesFor(hostname string) []uint16 {
+	if !d.Options.QueryAll {
+		return d.Options.QuestionTypes
+	}
+	// Omit PTR queries unless the input is an IP address to decrease execution time, as PTR queries can lead to timeouts.
+	if iputil.IsIP(hostname) {
+		return []uint16{miekgdns.TypePTR}
+	}
+	return sliceutil.PruneEqual(d.Options.QuestionTypes, miekgdns.TypePTR)
+}
+
 // QueryMultiple performs a DNS question of the specified types and returns raw responses
 func (d *DNSX) QueryMultiple(hostname string) (*retryabledns.DNSData, error) {
-	// Omit PTR queries unless the input is an IP address to decrease execution time, as PTR queries can lead to timeouts.
-	filteredQuestionTypes := d.Options.QuestionTypes
-	if d.Options.QueryAll {
-		isIP := iputil.IsIP(hostname)
-		if !isIP {
-			filteredQuestionTypes = sliceutil.PruneEqual(filteredQuestionTypes, miekgdns.TypePTR)
-		} else {
-			filteredQuestionTypes = []uint16{miekgdns.TypePTR}
-		}
-	}
-	return d.dnsClient.QueryMultiple(hostname, filteredQuestionTypes)
+	return d.dnsClient.QueryMultiple(hostname, d.QuestionTypesFor(hostname))
 }
 
 // Trace performs a DNS trace of the specified types and returns raw responses
