@@ -93,6 +93,14 @@ func New(options *Options) (*Runner, error) {
 	if options.Stream && options.hasWildcardFiltering() {
 		return nil, errors.New("wildcard not supported in stream mode")
 	}
+	if options.ResponseTypeFilter != "" {
+		options.responseTypeFilterMap, err = parseResponseTypeFilter(options.ResponseTypeFilter)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		options.responseTypeFilterMap = nil
+	}
 
 	retryabledns.CheckInternalIPs = true
 
@@ -1151,8 +1159,16 @@ func (r *Runner) worker() {
 		// matching record. AXFR keeps its own full-dump contract and is left untouched.
 		// With -rcode the text output prints every host with a matching status code,
 		// records or not (e.g. NXDOMAIN), so the record-type selectors don't apply.
-		if (r.options.JSON || r.options.Raw || r.options.OutputTemplate != "") && r.options.explicitRecordTypes && !r.options.QueryAll && !r.options.AXFR && !r.options.hasRCodes && !r.hasSelectedRecord(&dnsData) {
-			continue
+		// With -rtf the text output prints any remaining record type rather than
+		// only the queried ones, so keep hosts that still have at least one record.
+		if (r.options.JSON || r.options.Raw || r.options.OutputTemplate != "") && r.options.explicitRecordTypes && !r.options.QueryAll && !r.options.AXFR && !r.options.hasRCodes {
+			if len(r.options.responseTypeFilterMap) > 0 {
+				if !hasAnyRecord(&dnsData) {
+					continue
+				}
+			} else if !r.hasSelectedRecord(&dnsData) {
+				continue
+			}
 		}
 
 		if r.options.OutputTemplate != "" {
@@ -1236,8 +1252,8 @@ func (r *Runner) worker() {
 		}
 		if r.options.ANY {
 			// the merged list is printed under the ANY label, so normalize
-			// each record type here: TXT values stay as-is, the rest are
-			// lowercased like their per-type output
+			// each record type here: TXT and CAA values stay as-is, the
+			// rest are lowercased like their per-type output
 			allParsedRecords := sliceutil.Merge(
 				lowercaseRecords(dnsData.A),
 				lowercaseRecords(dnsData.AAAA),
@@ -1248,7 +1264,7 @@ func (r *Runner) worker() {
 				lowercaseRecords(dnsData.NS),
 				dnsData.TXT,
 				lowercaseRecords(dnsData.SRV),
-				lowercaseRecords(dnsData.CAA),
+				dnsData.CAA,
 			)
 			outputRecords(allParsedRecords, "ANY")
 		}
@@ -1288,9 +1304,10 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 	for _, item := range records {
 		// domain-name records are case-insensitive and lowercased for
 		// consistent output, but data records like TXT are opaque,
-		// case-sensitive values (SPF, DKIM, verification tokens); ANY
-		// values are normalized per record type before they get here
-		if queryType != "TXT" && queryType != "ANY" {
+		// case-sensitive values (SPF, DKIM, verification tokens), and so
+		// are the URLs and account URIs in CAA; ANY values are normalized
+		// per record type before they get here
+		if queryType != "TXT" && queryType != "CAA" && queryType != "ANY" {
 			item = strings.ToLower(item)
 		}
 		if r.options.ResponseOnly {
@@ -1337,6 +1354,19 @@ func (r *Runner) hasSelectedRecord(dnsData *dnsx.ResponseData) bool {
 		return true
 	}
 	return false
+}
+
+func hasAnyRecord(dnsData *dnsx.ResponseData) bool {
+	return len(dnsData.A) > 0 ||
+		len(dnsData.AAAA) > 0 ||
+		len(dnsData.CNAME) > 0 ||
+		len(dnsData.MX) > 0 ||
+		len(dnsData.NS) > 0 ||
+		len(dnsData.SOA) > 0 ||
+		len(dnsData.TXT) > 0 ||
+		len(dnsData.SRV) > 0 ||
+		len(dnsData.CAA) > 0 ||
+		len(dnsData.PTR) > 0
 }
 
 func (r *Runner) shouldSkipRecord(dnsData *dnsx.ResponseData) bool {
@@ -1429,14 +1459,15 @@ func (r *Runner) wildcardWorker() {
 			continue
 		}
 		r.ensureWildcardRoot(job.root)
+		normalizedHost := normalizeWildcardHost(job.host)
 		if aAnswers := dnsDataAAnswers(dnsdata); len(aAnswers) > 0 {
-			if matched, _ := r.wildcardAResolver.LookupHost(job.host, aAnswers); matched {
+			if matched, _ := r.wildcardAResolver.LookupHost(normalizedHost, aAnswers); matched {
 				_ = r.wildcards.Set(job.host, struct{}{})
 				continue
 			}
 		}
 		if aaaaAnswers := dnsDataAAAAAnswers(dnsdata); len(aaaaAnswers) > 0 {
-			if matched, _ := r.wildcardAAAAResolver.LookupHost(job.host, aaaaAnswers); matched {
+			if matched, _ := r.wildcardAAAAResolver.LookupHost(normalizedHost, aaaaAnswers); matched {
 				_ = r.wildcards.Set(job.host, struct{}{})
 			}
 		}
