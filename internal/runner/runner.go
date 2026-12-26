@@ -663,8 +663,18 @@ func makePrintCallback() func(stats clistats.StatisticsClient) interface{} {
 		requests, _ := stats.GetCounter("requests")
 		total, _ := stats.GetCounter("total")
 
+		var rps uint64
+		if secs := duration.Seconds(); secs > 0 {
+			rps = uint64(float64(requests) / secs)
+		}
+		var percent uint64
+		if total > 0 {
+			//nolint:gomnd // this is not a magic number
+			percent = uint64(float64(requests) / float64(total) * 100.0)
+		}
+
 		builder.WriteString(" | RPS: ")
-		builder.WriteString(clistats.String(uint64(float64(requests) / duration.Seconds())))
+		builder.WriteString(clistats.String(rps))
 
 		builder.WriteString(" | Requests: ")
 		builder.WriteString(clistats.String(requests))
@@ -672,8 +682,7 @@ func makePrintCallback() func(stats clistats.StatisticsClient) interface{} {
 		builder.WriteString(clistats.String(total))
 		builder.WriteRune(' ')
 		builder.WriteRune('(')
-		//nolint:gomnd // this is not a magic number
-		builder.WriteString(clistats.String(uint64(float64(requests) / float64(total) * 100.0)))
+		builder.WriteString(clistats.String(percent))
 		builder.WriteRune('%')
 		builder.WriteRune(')')
 		builder.WriteRune('\n')
