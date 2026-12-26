@@ -949,8 +949,8 @@ func (r *Runner) worker() {
 			}
 		}
 
+		hasAxfrData := false
 		if r.options.AXFR {
-			hasAxfrData := false
 			axfrData, _ := r.dnsx.AXFR(domain)
 			if axfrData != nil {
 				dnsData.AXFRData = axfrData
@@ -1145,6 +1145,11 @@ func (r *Runner) worker() {
 		}
 		if r.options.CAA {
 			outputRecords(dnsData.CAA, "CAA")
+		}
+		// with -axfr alone the transfer is the result, also when the zone
+		// apex has no A record to print
+		if hasAxfrData && !r.options.explicitRecordTypes && !hostPrinted && !r.options.ResponseOnly {
+			r.outputchan <- domain
 		}
 	}
 }
