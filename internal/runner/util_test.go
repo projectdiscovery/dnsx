@@ -96,10 +96,13 @@ func TestInputHostInternationalized(t *testing.T) {
 		{"trailing dot", "münchen.de.", "xn--mnchen-3ya.de."},
 		{"punycode is unchanged", "xn--mnchen-3ya.de", "xn--mnchen-3ya.de"},
 		{"ascii case is unchanged", "Example.com", "Example.com"},
+		{"fullwidth colon is unchanged", "münchen.de：443", "münchen.de：443"},
+		{"fullwidth slash is unchanged", "münchen.de／a", "münchen.de／a"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.expected, inputHost(tt.input))
+			require.Equal(t, tt.expected, inputHost(tt.expected), "second pass")
 		})
 	}
 }

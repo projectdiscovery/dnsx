@@ -60,10 +60,15 @@ func extractDomain(URL string) string {
 
 // inputHost returns the host that the worker resolves for an input line.
 func inputHost(item string) string {
+	return hostToASCII(bareHost(item))
+}
+
+// bareHost returns the host of an input line as it was written.
+func bareHost(item string) string {
 	if isURL(item) {
-		return hostToASCII(extractDomain(item))
+		return extractDomain(item)
 	}
-	return hostToASCII(normalizeHost(item))
+	return normalizeHost(item)
 }
 
 // idnaProfile maps names like a browser does, but accepts the underscore of
@@ -71,11 +76,12 @@ func inputHost(item string) string {
 var idnaProfile = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false))
 
 // hostToASCII converts an internationalized name to the punycode form stored
-// in the DNS. ASCII names and names that can't be converted are kept as is.
+// in the DNS. ASCII names and names that can't be converted are kept as is, also
+// when a fullwidth ":" or "/" would turn into a port or path separator.
 func hostToASCII(host string) string {
 	for i := 0; i < len(host); i++ {
 		if host[i] >= utf8.RuneSelf {
-			if ascii, err := idnaProfile.ToASCII(host); err == nil {
+			if ascii, err := idnaProfile.ToASCII(host); err == nil && normalizeHost(ascii) == ascii {
 				return ascii
 			}
 			break
