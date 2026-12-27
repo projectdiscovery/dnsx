@@ -1166,6 +1166,9 @@ func (r *Runner) worker() {
 
 		// if response type filter is set, we don't want to ignore them
 		if len(r.options.responseTypeFilterMap) > 0 && r.shouldSkipRecord(&dnsData) {
+			if isFailedRcode(&dnsData) && !r.hasSelectedRecord(&dnsData) {
+				r.recordFailedLookup(domain, dnsData.StatusCode)
+			}
 			continue
 		}
 

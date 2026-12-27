@@ -364,3 +364,62 @@ func TestRunner_failedLookupAxfr(t *testing.T) {
 	require.Equal(t, int64(1), dropped)
 	require.Contains(t, stderr, "[WRN] 1 domains failed to resolve")
 }
+
+func TestRunner_failedLookupFilterModes(t *testing.T) {
+	resolver := startRcodeTestDNSServer(t, func(name string, qtype uint16, msg *dns.Msg) {
+		switch name {
+		case "servfail.example.com", "localhost":
+			msg.Rcode = dns.RcodeServerFailure
+		case "cname-servfail.example.com":
+			msg.Answer = append(msg.Answer, &dns.CNAME{
+				Hdr:    dns.RR_Header{Name: dns.Fqdn(name), Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 60},
+				Target: dns.Fqdn("broken.example.net"),
+			})
+			msg.Rcode = dns.RcodeServerFailure
+		case "partial.example.com":
+			if qtype == dns.TypeA {
+				msg.Answer = append(msg.Answer, &dns.A{
+					Hdr: dns.RR_Header{Name: dns.Fqdn(name), Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+					A:   net.ParseIP("192.0.2.2"),
+				})
+			} else {
+				msg.Rcode = dns.RcodeServerFailure
+			}
+		}
+	})
+
+	t.Run("cname chain ending in servfail warns when -rtf drops the cname", func(t *testing.T) {
+		lines, stderr, dropped := runWithCapturedStderr(t, resolver, []string{"cname-servfail.example.com"}, Options{A: true, Response: true, ResponseTypeFilter: "cname"})
+		require.Empty(t, lines)
+		require.Equal(t, int64(1), dropped)
+		require.Contains(t, stderr, "[WRN] 1 domains failed to resolve")
+	})
+
+	t.Run("partial result filtered by -rtf stays silent", func(t *testing.T) {
+		lines, stderr, dropped := runWithCapturedStderr(t, resolver, []string{"partial.example.com"}, Options{A: true, AAAA: true, Response: true, ResponseTypeFilter: "a"})
+		require.Empty(t, lines)
+		require.Equal(t, int64(0), dropped)
+		require.Empty(t, stderr)
+	})
+
+	t.Run("hosts file entry is emitted despite a servfail resolver", func(t *testing.T) {
+		lines, stderr, dropped := runWithCapturedStderr(t, resolver, []string{"localhost"}, Options{A: true, HostsFile: true})
+		require.Equal(t, []string{"localhost"}, lines)
+		require.Equal(t, int64(0), dropped)
+		require.Empty(t, stderr)
+	})
+
+	t.Run("unfiltered -ot still emits servfail host without warning", func(t *testing.T) {
+		lines, stderr, dropped := runWithCapturedStderr(t, resolver, []string{"servfail.example.com"}, Options{OutputTemplate: "{{host}}"})
+		require.Equal(t, []string{"servfail.example.com"}, lines)
+		require.Equal(t, int64(0), dropped)
+		require.Empty(t, stderr)
+	})
+
+	t.Run("filtered -a -ot warns on servfail", func(t *testing.T) {
+		lines, stderr, dropped := runWithCapturedStderr(t, resolver, []string{"servfail.example.com"}, Options{A: true, OutputTemplate: "{{host}} {{a}}"})
+		require.Empty(t, lines)
+		require.Equal(t, int64(1), dropped)
+		require.Contains(t, stderr, "[WRN] 1 domains failed to resolve")
+	})
+}
