@@ -770,6 +770,27 @@ func TestHandleOutputWritesFileWithoutColorCodes(t *testing.T) {
 	require.Equal(t, "example.com [A] [192.0.2.1]\n", string(output))
 }
 
+// An interrupt can exit the process without waiting for HandleOutput to return,
+// so a printed result must already be in the output file.
+func TestHandleOutputWritesEachResultImmediately(t *testing.T) {
+	outputFile := filepath.Join(t.TempDir(), "output.txt")
+	r := &Runner{
+		options:    &Options{OutputFile: outputFile},
+		outputchan: make(chan string),
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.HandleOutput() }()
+
+	r.outputchan <- "a.example.com"
+	// the channel is unbuffered: this send returns once the first item is handled
+	r.outputchan <- "b.example.com"
+	output, err := os.ReadFile(outputFile)
+	close(r.outputchan)
+	require.NoError(t, <-done)
+	require.NoError(t, err)
+	require.Contains(t, string(output), "a.example.com\n")
+}
+
 // Blank lines in the host list, domain list or wordlist used to be queried as
 // "" or ".example.com", and the run then warned that a domain failed to resolve.
 func TestRunner_prepareInputSkipsBlankLines(t *testing.T) {
