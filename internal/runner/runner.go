@@ -1051,14 +1051,27 @@ func (r *Runner) worker() {
 			continue
 		}
 
+		failedLookup := r.isFailedLookup(&dnsData)
+
 		// results from hosts file are always returned
 		if !dnsData.HostsFile {
 			// skip responses not having the expected response code
 			if len(r.options.rcodes) > 0 {
 				if _, ok := r.options.rcodes[dnsData.StatusCodeRaw]; !ok {
+					if isFailedRcode(&dnsData) {
+						r.recordFailedLookup(domain, dnsData.StatusCode)
+					}
 					continue
 				}
 			}
+		}
+
+		// SERVFAIL/REFUSED responses with no emittable records are resolver
+		// failures rather than empty answers, so count them in droppedDomains
+		// unless the active output mode will still emit this host.
+		if failedLookup && !r.keepsFailedLookup(&dnsData) {
+			r.recordFailedLookup(domain, dnsData.StatusCode)
+			continue
 		}
 
 		if !r.options.Raw {
@@ -1090,6 +1103,9 @@ func (r *Runner) worker() {
 
 			// if the query type is only AFXR then output only if we have results (ref: https://github.com/projectdiscovery/dnsx/issues/230#issuecomment-1256659249)
 			if !r.options.explicitRecordTypes && len(r.dnsx.Options.QuestionTypes) == 1 && !hasAxfrData && !r.options.JSON {
+				if failedLookup {
+					r.recordFailedLookup(domain, dnsData.StatusCode)
+				}
 				continue
 			}
 		}
@@ -1150,6 +1166,11 @@ func (r *Runner) worker() {
 
 		// if response type filter is set, we don't want to ignore them
 		if len(r.options.responseTypeFilterMap) > 0 && r.shouldSkipRecord(&dnsData) {
+			// hasSelectedRecord matches ANY unconditionally, so a host
+			// rejected here still counts as a failed lookup under ANY.
+			if isFailedRcode(&dnsData) && (r.options.ANY || !r.hasSelectedRecord(&dnsData)) {
+				r.recordFailedLookup(domain, dnsData.StatusCode)
+			}
 			continue
 		}
 
@@ -1161,14 +1182,8 @@ func (r *Runner) worker() {
 		// records or not (e.g. NXDOMAIN), so the record-type selectors don't apply.
 		// With -rtf the text output prints any remaining record type rather than
 		// only the queried ones, so keep hosts that still have at least one record.
-		if (r.options.JSON || r.options.Raw || r.options.OutputTemplate != "") && r.options.explicitRecordTypes && !r.options.QueryAll && !r.options.AXFR && !r.options.hasRCodes {
-			if len(r.options.responseTypeFilterMap) > 0 {
-				if !hasAnyRecord(&dnsData) {
-					continue
-				}
-			} else if !r.hasSelectedRecord(&dnsData) {
-				continue
-			}
+		if (r.options.JSON || r.options.Raw || r.options.OutputTemplate != "") && r.skipsStructuredRecord(&dnsData) {
+			continue
 		}
 
 		if r.options.OutputTemplate != "" {
@@ -1359,6 +1374,58 @@ func (r *Runner) hasSelectedRecord(dnsData *dnsx.ResponseData) bool {
 		return true
 	}
 	return false
+}
+
+func (r *Runner) recordFailedLookup(domain, statusCode string) {
+	r.droppedDomains.Add(1)
+	gologger.Debug().Msgf("failed response for %s (status: %s)", domain, statusCode)
+}
+
+func isFailedRcode(dnsData *dnsx.ResponseData) bool {
+	if dnsData.HostsFile {
+		return false
+	}
+	return dnsData.StatusCodeRaw == dns.RcodeServerFailure || dnsData.StatusCodeRaw == dns.RcodeRefused
+}
+
+func (r *Runner) hasEmittableRecord(dnsData *dnsx.ResponseData) bool {
+	if r.options.WildcardDomain != "" {
+		return len(dnsData.A) > 0 || len(dnsData.AAAA) > 0
+	}
+	if len(r.options.responseTypeFilterMap) > 0 || r.options.ANY {
+		return hasAnyRecord(dnsData)
+	}
+	return r.hasSelectedRecord(dnsData)
+}
+
+func (r *Runner) isFailedLookup(dnsData *dnsx.ResponseData) bool {
+	if !isFailedRcode(dnsData) {
+		return false
+	}
+	return !r.hasEmittableRecord(dnsData)
+}
+
+func (r *Runner) skipsStructuredRecord(dnsData *dnsx.ResponseData) bool {
+	if !r.options.explicitRecordTypes || r.options.QueryAll || r.options.AXFR || r.options.hasRCodes {
+		return false
+	}
+	if len(r.options.responseTypeFilterMap) > 0 {
+		return !hasAnyRecord(dnsData)
+	}
+	return !r.hasSelectedRecord(dnsData)
+}
+
+func (r *Runner) keepsFailedLookup(dnsData *dnsx.ResponseData) bool {
+	if r.options.WildcardDomain != "" {
+		return false
+	}
+	if r.options.JSON || r.options.Raw || r.options.OutputTemplate != "" {
+		return !r.skipsStructuredRecord(dnsData)
+	}
+	if r.options.hasRCodes && len(r.options.responseTypeFilterMap) == 0 {
+		return true
+	}
+	return r.options.AXFR && !r.options.explicitRecordTypes && !r.options.ResponseOnly && len(r.options.responseTypeFilterMap) == 0
 }
 
 func hasAnyRecord(dnsData *dnsx.ResponseData) bool {
