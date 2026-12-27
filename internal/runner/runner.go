@@ -933,6 +933,10 @@ func (r *Runner) lookupAndOutput(host string) error {
 }
 
 func (r *Runner) runStream() error {
+	if err := r.preflightOutput(); err != nil {
+		return err
+	}
+
 	r.startWorkers()
 
 	r.wgresolveworkers.Wait()
