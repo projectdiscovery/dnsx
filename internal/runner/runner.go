@@ -953,25 +953,22 @@ func (r *Runner) HandleOutput() error {
 	// setup output
 	var (
 		foutput  *os.File
-		w        *bufio.Writer
 		writeErr error
 	)
 	if r.options.OutputFile != "" {
 		foutput, writeErr = os.OpenFile(r.options.OutputFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if writeErr == nil {
-			w = bufio.NewWriter(foutput)
-		}
 	}
 	for item := range r.outputchan {
-		if w != nil && writeErr == nil {
-			// uses a buffer to write to file, without the terminal colors
-			_, writeErr = w.WriteString(colorCodes.ReplaceAllString(item, "") + "\n")
+		if foutput != nil && writeErr == nil {
+			// writes to file without the terminal colors, unbuffered so that an
+			// interrupt doesn't lose results that were already printed
+			_, writeErr = foutput.WriteString(colorCodes.ReplaceAllString(item, "") + "\n")
 		}
 		// writes sequentially to stdout
 		gologger.Silent().Msgf("%s\n", item)
 	}
-	if w != nil {
-		writeErr = errors.Join(writeErr, w.Flush(), foutput.Close())
+	if foutput != nil {
+		writeErr = errors.Join(writeErr, foutput.Close())
 	}
 	if writeErr != nil {
 		return fmt.Errorf("write output %s: %w", r.options.OutputFile, writeErr)
