@@ -1166,7 +1166,9 @@ func (r *Runner) worker() {
 
 		// if response type filter is set, we don't want to ignore them
 		if len(r.options.responseTypeFilterMap) > 0 && r.shouldSkipRecord(&dnsData) {
-			if isFailedRcode(&dnsData) && !r.hasSelectedRecord(&dnsData) {
+			// hasSelectedRecord matches ANY unconditionally, so a host
+			// rejected here still counts as a failed lookup under ANY.
+			if isFailedRcode(&dnsData) && (r.options.ANY || !r.hasSelectedRecord(&dnsData)) {
 				r.recordFailedLookup(domain, dnsData.StatusCode)
 			}
 			continue

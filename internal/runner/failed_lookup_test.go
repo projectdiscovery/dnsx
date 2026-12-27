@@ -385,6 +385,12 @@ func TestRunner_failedLookupFilterModes(t *testing.T) {
 			} else {
 				msg.Rcode = dns.RcodeServerFailure
 			}
+		case "any-servfail.example.com":
+			msg.Answer = append(msg.Answer, &dns.A{
+				Hdr: dns.RR_Header{Name: dns.Fqdn(name), Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+				A:   net.ParseIP("192.0.2.3"),
+			})
+			msg.Rcode = dns.RcodeServerFailure
 		}
 	})
 
@@ -400,6 +406,13 @@ func TestRunner_failedLookupFilterModes(t *testing.T) {
 		require.Empty(t, lines)
 		require.Equal(t, int64(0), dropped)
 		require.Empty(t, stderr)
+	})
+
+	t.Run("ANY with -rtf dropping the only record warns on servfail", func(t *testing.T) {
+		lines, stderr, dropped := runWithCapturedStderr(t, resolver, []string{"any-servfail.example.com"}, Options{ANY: true, Response: true, ResponseTypeFilter: "a"})
+		require.Empty(t, lines)
+		require.Equal(t, int64(1), dropped)
+		require.Contains(t, stderr, "[WRN] 1 domains failed to resolve")
 	})
 
 	t.Run("hosts file entry is emitted despite a servfail resolver", func(t *testing.T) {
