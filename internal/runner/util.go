@@ -197,11 +197,16 @@ func asnLookupTargets(input string, a, aaaa []string) []string {
 	if iputil.IsIP(input) {
 		add(input)
 	}
-	for _, ip := range a {
-		add(ip)
-	}
-	for _, ip := range aaaa {
-		add(ip)
+	// Alternate the families: the caller caps this list, and listing every A
+	// address first would leave the IPv6 addresses out of the lookup whenever
+	// a host has more A addresses than the cap.
+	for i := 0; i < len(a) || i < len(aaaa); i++ {
+		if i < len(a) {
+			add(a[i])
+		}
+		if i < len(aaaa) {
+			add(aaaa[i])
+		}
 	}
 	return targets
 }
