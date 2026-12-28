@@ -940,3 +940,41 @@ func TestRunner_prepareInput_StdinDomainsAndWordlist(t *testing.T) {
 		}
 	})
 }
+
+// A resolver decides how many records an answer carries, and one line is
+// printed for each. The lines stop at the bound, and the run says how many
+// records the answer held.
+func TestOutputRecordTypeBoundsPrintedRecords(t *testing.T) {
+	records := make([]string, 0, 500)
+	for i := 0; i < 500; i++ {
+		records = append(records, fmt.Sprintf("10.0.%d.%d", i/256, i%256))
+	}
+
+	r := &Runner{
+		options:    &Options{ResponseOnly: true},
+		outputchan: make(chan string, len(records)),
+	}
+	r.outputRecordType("example.com", records, "A", "", nil)
+	close(r.outputchan)
+
+	var printed []string
+	for line := range r.outputchan {
+		printed = append(printed, line)
+	}
+	require.Len(t, printed, maxPrintedRecords, "the lines stop at the bound")
+	require.Equal(t, records[0], printed[0])
+	require.Equal(t, records[maxPrintedRecords-1], printed[len(printed)-1], "the records kept are the ones the answer lists first")
+}
+
+// An answer under the bound is printed whole, as it was before.
+func TestOutputRecordTypePrintsASmallAnswerWhole(t *testing.T) {
+	records := []string{"192.0.2.1", "192.0.2.2"}
+	r := &Runner{
+		options:    &Options{ResponseOnly: true},
+		outputchan: make(chan string, 10),
+	}
+	r.outputRecordType("example.com", records, "A", "", nil)
+	require.Equal(t, "192.0.2.1", <-r.outputchan)
+	require.Equal(t, "192.0.2.2", <-r.outputchan)
+	require.Empty(t, r.outputchan)
+}

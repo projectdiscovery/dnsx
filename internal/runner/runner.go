@@ -1301,6 +1301,14 @@ func (r *Runner) worker() {
 	}
 }
 
+// maxPrintedRecords bounds the records printed for one record type of one host.
+// A resolver can carry about four thousand records in a single answer inside the
+// 64 KiB a DNS message allows, and one line is printed for each of them, so the
+// answer would otherwise decide how much output one input line produces. The
+// response itself is left whole: the checks that read it, and the JSON output,
+// still see every record.
+const maxPrintedRecords = 100
+
 // outputRecordType prints the records of one type and reports whether
 // anything was printed.
 func (r *Runner) outputRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse) bool {
@@ -1322,7 +1330,11 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 		}
 	}
 
-	for _, item := range records {
+	for printed, item := range records {
+		if printed == maxPrintedRecords {
+			gologger.Info().Msgf("%s: %s answer carries %d records, showing the first %d", domain, queryType, len(records), maxPrintedRecords)
+			break
+		}
 		// domain-name records are case-insensitive and lowercased for
 		// consistent output, but data records like TXT are opaque,
 		// case-sensitive values (SPF, DKIM, verification tokens), and so
