@@ -50,6 +50,5 @@ func TestRunner_boundsASNLookupsPerHost(t *testing.T) {
 	require.NotEmpty(t, lines)
 	// the bound is spelled out rather than taken from the constant, so this
 	// test fails on the code it was written for instead of failing to build
-	require.LessOrEqual(t, atomic.LoadInt64(&lookups), int64(100), fmt.Sprintf("%d addresses cost at most %d lookups", addresses, 100))
-	require.NotZero(t, atomic.LoadInt64(&lookups), "the addresses that are within the bound are looked up")
+	require.Equal(t, int64(100), atomic.LoadInt64(&lookups), fmt.Sprintf("%d addresses cost the bound of %d lookups, so enrichment is not cut below it", addresses, 100))
 }

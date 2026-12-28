@@ -108,8 +108,8 @@ func TestRunner_oneTypePastTheBoundDoesNotSpendAnothers(t *testing.T) {
 func TestRunner_truncationNoticeOnlyWhenValuesArePrinted(t *testing.T) {
 	require.Empty(t, truncationNotice("many.example.com", "A", 4000, maxPrintedRecords, false),
 		"no notice when the values are not printed")
-	require.NotEmpty(t, truncationNotice("many.example.com", "A", 4000, maxPrintedRecords, true),
-		"a notice when the values are printed")
+	require.Equal(t, "many.example.com: A answer lists 4000 values, showing the first 100",
+		truncationNotice("many.example.com", "A", 4000, 100, true), "the notice carries the listed and printed counts")
 	require.Empty(t, truncationNotice("many.example.com", "A", maxPrintedRecords, maxPrintedRecords, true),
 		"no notice when nothing was left out")
 }
