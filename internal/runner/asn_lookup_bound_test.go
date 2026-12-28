@@ -1,0 +1,103 @@
+package runner
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/miekg/dns"
+	asnmap "github.com/projectdiscovery/asnmap/libs"
+	"github.com/stretchr/testify/require"
+)
+
+// startASNResolver answers one name with the given records, truncating the UDP
+// reply so the client comes back over TCP where a large answer fits.
+func startASNResolver(t *testing.T, answers map[uint16][]dns.RR) string {
+	t.Helper()
+	var (
+		listener   net.Listener
+		packetConn net.PacketConn
+		resolver   string
+		err        error
+	)
+	for i := 0; i < 10; i++ {
+		listener, err = net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		resolver = listener.Addr().String()
+		packetConn, err = net.ListenPacket("udp", resolver)
+		if err == nil {
+			break
+		}
+		_ = listener.Close()
+	}
+	require.NoError(t, err)
+
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		msg := new(dns.Msg)
+		msg.SetReply(r)
+		if len(r.Question) > 0 {
+			msg.Answer = answers[r.Question[0].Qtype]
+		}
+		if len(msg.Answer) > 0 {
+			if _, isTCP := w.RemoteAddr().(*net.TCPAddr); !isTCP {
+				msg.Truncated = true
+				msg.Answer = nil
+			}
+		}
+		_ = w.WriteMsg(msg)
+	})
+	for _, server := range []*dns.Server{
+		{Listener: listener, Handler: handler},
+		{PacketConn: packetConn, Handler: handler},
+	} {
+		go func() {
+			_ = server.ActivateAndServe()
+		}()
+		t.Cleanup(func() { _ = server.Shutdown() })
+	}
+	return resolver
+}
+
+// An answer decides how many addresses a host has, and every address is a
+// request to the ASN service. The lookups stop at the bound and the run says
+// what the answer listed.
+func TestRunner_boundsASNLookupsPerHost(t *testing.T) {
+	const addresses = 300
+	var lookups int64
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&lookups, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"input":"93.184.216.1","as_number":"AS15133","as_name":"EDGECAST","as_country":"US","as_range":["93.184.216.0/24"]}]`))
+	}))
+	defer api.Close()
+
+	t.Setenv("SERVER_URL", api.URL)
+	key := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "00000000-0000-0000-0000-000000000000"
+	t.Cleanup(func() { asnmap.PDCPApiKey = key })
+
+	client, err := asnmap.NewClient()
+	require.NoError(t, err)
+	defaultClient := asnmap.DefaultClient
+	asnmap.DefaultClient = client
+	t.Cleanup(func() { asnmap.DefaultClient = defaultClient })
+
+	var a []dns.RR
+	for i := 0; i < addresses; i++ {
+		a = append(a, &dns.A{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(93, 184, byte(i>>8), byte(i&0xff)).To4(),
+		})
+	}
+	resolver := startASNResolver(t, map[uint16][]dns.RR{dns.TypeA: a})
+
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{A: true, ASN: true, ResponseOnly: true, Retries: 1})
+	require.NotEmpty(t, lines)
+	// the bound is spelled out rather than taken from the constant, so this
+	// test fails on the code it was written for instead of failing to build
+	require.LessOrEqual(t, atomic.LoadInt64(&lookups), int64(100), fmt.Sprintf("%d addresses cost at most %d lookups", addresses, 100))
+	require.NotZero(t, atomic.LoadInt64(&lookups), "the addresses that are within the bound are looked up")
+}

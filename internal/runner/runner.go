@@ -1014,6 +1014,12 @@ func (r *Runner) recordWorkerError(err error) {
 	r.workerErrOnce.Do(func() { r.workerErr = err })
 }
 
+// maxASNLookups bounds the addresses looked up for one host. A DNS answer
+// carries up to about four thousand addresses inside the 64 KiB a message
+// allows, and every one of them is a request to the ASN service, so the answer
+// would otherwise decide how much of the user's quota a single host spends.
+const maxASNLookups = 100
+
 func (r *Runner) worker() {
 	defer r.wgresolveworkers.Done()
 	// the host this worker is looking up, released when it is done with it
@@ -1137,6 +1143,10 @@ func (r *Runner) worker() {
 			ips := asnLookupTargets(domain, dnsData.A, dnsData.AAAA)
 			if len(ips) == 0 {
 				ips, _ = r.dnsx.Lookup(domain)
+			}
+			if len(ips) > maxASNLookups {
+				gologger.Info().Msgf("%s: answer lists %d addresses, looking up the first %d", domain, len(ips), maxASNLookups)
+				ips = ips[:maxASNLookups]
 			}
 			for _, ip := range ips {
 				if data, err := asnmap.DefaultClient.GetData(ip); err == nil {
