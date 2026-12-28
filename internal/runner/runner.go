@@ -10,6 +10,7 @@ import (
 	"iter"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1354,9 +1355,11 @@ func lowercaseRecords(records []string) []string {
 
 func (r *Runner) outputResponseCode(domain string, responsecode int) {
 	responseCodeExt, ok := dns.RcodeToString[responsecode]
-	if ok {
-		r.outputchan <- domain + " [" + responseCodeExt + "]"
+	if !ok {
+		// -rcode also takes codes that have no name
+		responseCodeExt = strconv.Itoa(responsecode)
 	}
+	r.outputchan <- domain + " [" + responseCodeExt + "]"
 }
 
 func (r *Runner) hasSelectedRecord(dnsData *dnsx.ResponseData) bool {
