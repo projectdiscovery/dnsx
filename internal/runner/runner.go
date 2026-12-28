@@ -69,6 +69,8 @@ type Runner struct {
 	workerErr            error
 	aurora               *aurora.Aurora
 	asnClient            *asnmap.Client
+	asnClientOnce        sync.Once
+	asnClientErr         error
 	outputTemplate       *fasttemplate.Template
 }
 
@@ -249,21 +251,6 @@ func New(options *Options) (*Runner, error) {
 		hm:                   hm,
 		stats:                stats,
 		aurora:               aurora.New(aurora.WithColors(!options.NoColor)),
-	}
-
-	if options.ASN {
-		asnClient, err := asnmap.NewClient()
-		if err != nil {
-			return nil, fmt.Errorf("could not create asn client: %w", err)
-		}
-		// the lookup leaves from here, so it follows the proxy the scan was
-		// started with like every DNS query does
-		if options.Proxy != "" {
-			if _, err := asnClient.SetProxy([]string{options.Proxy}); err != nil {
-				return nil, fmt.Errorf("could not set the proxy on the asn client: %w", err)
-			}
-		}
-		r.asnClient = asnClient
 	}
 
 	if options.OutputTemplate != "" {
@@ -623,14 +610,24 @@ func (r *Runner) iterCIDR(cidr string) (chan string, error) {
 }
 
 func (r *Runner) iterASN(value string) (chan string, error) {
-	cidrs, err := asn.GetCIDRsForASNNum(value)
+	data, err := r.lookupASN(value)
 	if err != nil {
 		return nil, err
 	}
-	if err := r.asnWithinLimit(value, cidrs); err != nil {
+	cidrs, err := asnmap.GetCIDR(data)
+	if err != nil {
 		return nil, err
 	}
-	return streamIPNets(cidrs), nil
+	ipv4 := make([]*net.IPNet, 0, len(cidrs))
+	for _, cidr := range cidrs {
+		if mapcidr.IsIPv4(cidr.IP) {
+			ipv4 = append(ipv4, cidr)
+		}
+	}
+	if err := r.asnWithinLimit(value, ipv4); err != nil {
+		return nil, err
+	}
+	return streamIPNets(ipv4), nil
 }
 
 func streamIPNets(cidrs []*net.IPNet) chan string {
@@ -1319,17 +1316,38 @@ func (r *Runner) worker() {
 
 // outputRecordType prints the records of one type and reports whether
 // anything was printed.
-// lookupASN asks the ASN service about one address, with the client the scan
-// built so the request follows its proxy.
-func (r *Runner) lookupASN(ip string) ([]*asnmap.Response, error) {
-	client := r.asnClient
-	if client == nil {
-		client = asnmap.DefaultClient
+// lookupASN asks the ASN service about one address or ASN, with a client built
+// once per scan so the request follows the proxy the scan was started with.
+func (r *Runner) lookupASN(input string) ([]*asnmap.Response, error) {
+	client, err := r.asnLookupClient()
+	if err != nil {
+		return nil, err
 	}
-	if client == nil {
-		return nil, errors.New("no asn client")
+	return client.GetData(input)
+}
+
+func (r *Runner) asnLookupClient() (*asnmap.Client, error) {
+	if r.asnClient != nil {
+		return r.asnClient, nil
 	}
-	return client.GetData(ip)
+	r.asnClientOnce.Do(func() {
+		client, err := asnmap.NewClient()
+		if err != nil {
+			r.asnClientErr = err
+			return
+		}
+		if r.options != nil && r.options.Proxy != "" {
+			if _, err := client.SetProxy([]string{r.options.Proxy}); err != nil {
+				r.asnClientErr = err
+				return
+			}
+		}
+		r.asnClient = client
+	})
+	if r.asnClientErr != nil {
+		return nil, r.asnClientErr
+	}
+	return r.asnClient, nil
 }
 
 func (r *Runner) outputRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse) bool {

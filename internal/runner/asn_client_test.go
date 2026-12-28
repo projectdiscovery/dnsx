@@ -36,13 +36,23 @@ func TestLookupASNUsesTheClientTheScanBuilt(t *testing.T) {
 	require.EqualValues(t, 1, hits.Load())
 }
 
-// A runner built without a client still answers from the package-level one.
-func TestLookupASNFallsBackToTheDefaultClient(t *testing.T) {
-	r := &Runner{}
-	previous := asnmap.DefaultClient
-	asnmap.DefaultClient = nil
-	defer func() { asnmap.DefaultClient = previous }()
+// The client is built once per scan and reused, so every lookup of a scan
+// goes the same way.
+func TestASNClientIsBuiltOncePerScan(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
 
-	_, err := r.lookupASN("10.0.0.1")
-	require.Error(t, err)
+	t.Setenv("SERVER_URL", server.URL+"/")
+	previousKey := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "test"
+	defer func() { asnmap.PDCPApiKey = previousKey }()
+
+	r := &Runner{options: &Options{}}
+	first, err := r.asnLookupClient()
+	require.NoError(t, err)
+	second, err := r.asnLookupClient()
+	require.NoError(t, err)
+	require.Same(t, first, second)
 }
