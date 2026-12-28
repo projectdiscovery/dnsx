@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -69,6 +70,11 @@ type Runner struct {
 	workerErrOnce        sync.Once
 	workerErr            error
 	aurora               *aurora.Aurora
+	asnClient            *asnmap.Client
+	asnClientOnce        sync.Once
+	asnClientErr         error
+	asnLookupErrOnce     sync.Once
+	asnSetupErrOnce      sync.Once
 	outputTemplate       *fasttemplate.Template
 }
 
@@ -608,14 +614,24 @@ func (r *Runner) iterCIDR(cidr string) (chan string, error) {
 }
 
 func (r *Runner) iterASN(value string) (chan string, error) {
-	cidrs, err := asn.GetCIDRsForASNNum(value)
+	data, err := r.lookupASN(value)
 	if err != nil {
 		return nil, err
 	}
-	if err := r.asnWithinLimit(value, cidrs); err != nil {
+	cidrs, err := asnmap.GetCIDR(data)
+	if err != nil {
 		return nil, err
 	}
-	return streamIPNets(cidrs), nil
+	ipv4 := make([]*net.IPNet, 0, len(cidrs))
+	for _, cidr := range cidrs {
+		if mapcidr.IsIPv4(cidr.IP) {
+			ipv4 = append(ipv4, cidr)
+		}
+	}
+	if err := r.asnWithinLimit(value, ipv4); err != nil {
+		return nil, err
+	}
+	return streamIPNets(ipv4), nil
 }
 
 func streamIPNets(cidrs []*net.IPNet) chan string {
@@ -1139,8 +1155,16 @@ func (r *Runner) worker() {
 			if len(ips) == 0 {
 				ips, _ = r.dnsx.Lookup(domain)
 			}
-			for _, ip := range ips {
-				if data, err := asnmap.DefaultClient.GetData(ip); err == nil {
+			client, clientErr := r.asnLookupClient()
+			if clientErr != nil {
+				r.reportASNSetupError(clientErr)
+			} else {
+				for _, ip := range ips {
+					data, err := client.GetData(ip)
+					if err != nil {
+						r.reportASNLookupError(err)
+						continue
+					}
 					results = append(results, data...)
 				}
 			}
@@ -1300,6 +1324,79 @@ func (r *Runner) worker() {
 			r.outputchan <- domain
 		}
 	}
+}
+
+// lookupASN asks the ASN service about one address or ASN, with a client built
+// once per scan so the request follows the proxy the scan was started with.
+func (r *Runner) lookupASN(input string) ([]*asnmap.Response, error) {
+	client, err := r.asnLookupClient()
+	if err != nil {
+		return nil, err
+	}
+	return client.GetData(input)
+}
+
+func (r *Runner) asnLookupClient() (*asnmap.Client, error) {
+	r.asnClientOnce.Do(func() {
+		// a caller or a test may have set the client already
+		if r.asnClient != nil {
+			return
+		}
+		client, err := asnmap.NewClient()
+		if err != nil {
+			r.asnClientErr = err
+			return
+		}
+		if r.options != nil && r.options.Proxy != "" {
+			if _, err := client.SetProxy([]string{asnProxyURL(r.options.Proxy)}); err != nil {
+				r.asnClientErr = err
+				return
+			}
+		}
+		r.asnClient = client
+	})
+	if r.asnClientErr != nil {
+		return nil, r.asnClientErr
+	}
+	return r.asnClient, nil
+}
+
+// asnProxyURL gives a socks proxy the port the scan dialer would have used for
+// it. asnmap dials the proxy before the request to check it, with the port it
+// reads from the URL, so a bare host fails there while the DNS side works.
+func asnProxyURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	// asnmap takes socks5 only; its dialer already lets the proxy resolve names
+	if parsed.Scheme == "socks5h" {
+		parsed.Scheme = "socks5"
+	}
+	if parsed.Port() == "" {
+		parsed.Host = net.JoinHostPort(parsed.Hostname(), "1080")
+	}
+	return parsed.String()
+}
+
+// reportASNSetupError says once why the ASN client could not be built. Every
+// lookup of the scan would fail the same way, and without this the enrichment
+// would just be missing from the output. It is a warning and not a worker
+// error: a scan whose DNS answers are fine still writes them, and with manual
+// wildcard filtering the buffered answers are only written at the end.
+func (r *Runner) reportASNSetupError(err error) {
+	r.asnSetupErrOnce.Do(func() {
+		gologger.Warning().Msgf("could not set up the asn client, asn enrichment is off for this scan: %s", err)
+	})
+}
+
+// reportASNLookupError says once why an ASN lookup failed, for example when
+// the proxy needs a login asnmap cannot send. Without it the ASN fields would
+// just be missing from the output.
+func (r *Runner) reportASNLookupError(err error) {
+	r.asnLookupErrOnce.Do(func() {
+		gologger.Warning().Msgf("asn lookup failed, asn data is missing for the hosts it failed for (first error): %s", err)
+	})
 }
 
 // outputRecordType prints the records of one type and reports whether
