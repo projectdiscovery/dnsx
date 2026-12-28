@@ -164,10 +164,12 @@ func prepareResolver(resolver string) string {
 	if resolver == "" {
 		return ""
 	}
-	if !strings.Contains(resolver, ":") {
-		resolver += ":53"
+	if _, _, err := net.SplitHostPort(resolver); err == nil {
+		return resolver
 	}
-	return resolver
+	// A bare address or host name has no port: add the default DNS port.
+	// JoinHostPort brackets IPv6 literals (2001:db8::1 -> [2001:db8::1]:53).
+	return net.JoinHostPort(strings.Trim(resolver, "[]"), "53")
 }
 
 func fmtDuration(d time.Duration) string {
