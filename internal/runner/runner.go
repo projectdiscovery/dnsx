@@ -1286,6 +1286,15 @@ func (r *Runner) worker() {
 		if r.options.SOA {
 			outputRecords(sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA")
 		}
+		if r.options.TXT {
+			outputRecords(dnsData.TXT, "TXT")
+		}
+		if r.options.SRV {
+			outputRecords(dnsData.SRV, "SRV")
+		}
+		if r.options.CAA {
+			outputRecords(dnsData.CAA, "CAA")
+		}
 		if r.options.ANY {
 			// the merged list is printed under the ANY label, so normalize
 			// each record type here: TXT and CAA values stay as-is, the

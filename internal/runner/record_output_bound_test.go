@@ -164,3 +164,17 @@ func TestRunner_noNoticeWhenTheAnswerFitsTheBound(t *testing.T) {
 	require.Len(t, lines, 60, "every value of the answer is printed once")
 	require.NotContains(t, stderr, "showing the first", "no truncation is announced for an answer that fits")
 }
+
+// A type asked for by name keeps its own label when -any is also given: the
+// value is printed under TXT, and the ANY merge does not print it again.
+func TestRunner_explicitTypeKeepsItsLabelWithAny(t *testing.T) {
+	txt := []dns.RR{&dns.TXT{
+		Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60},
+		Txt: []string{"value-01"},
+	}}
+	resolver := startRecordResolver(t, map[uint16][]dns.RR{dns.TypeTXT: txt, dns.TypeANY: txt})
+
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{TXT: true, ANY: true, Response: true, Retries: 1})
+	require.Len(t, lines, 1, "the value is printed once: %v", lines)
+	require.Contains(t, lines[0], "[TXT]", "the type asked for by name keeps its label")
+}
