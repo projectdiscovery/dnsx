@@ -130,3 +130,20 @@ func TestRunner_domainOnlyOutputDoesNotAnnounceTheBound(t *testing.T) {
 	require.Len(t, lines, 1, "one line is printed for the host")
 	require.NotContains(t, stderr, "showing the first", "no bound is announced for output that has no values")
 }
+
+// -a -any prints the type under its own label and again under ANY. The bound is
+// per type for the host, so the two paths share it: the host prints the bound
+// once, not twice.
+func TestRunner_explicitAndAnyShareTheAllowance(t *testing.T) {
+	var a []dns.RR
+	for i := 0; i < 300; i++ {
+		a = append(a, &dns.A{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(10, 0, byte(i>>8), byte(i&0xff)).To4(),
+		})
+	}
+	resolver := startRecordResolver(t, map[uint16][]dns.RR{dns.TypeA: a, dns.TypeANY: a})
+
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{A: true, ANY: true, ResponseOnly: true, Retries: 1})
+	require.Len(t, lines, maxPrintedRecords, "the type prints its allowance once for the host")
+}

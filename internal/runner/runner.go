@@ -1225,7 +1225,14 @@ func (r *Runner) worker() {
 		// per type.
 		hostOnly := !r.options.Response && !r.options.ResponseOnly
 		hostPrinted := false
-		outputRecordsWith := func(items interface{}, queryType string, bound bool) {
+		// one allowance per record type for this host, shared between the
+		// per-type output and the -any merge, so a type that is printed under
+		// its own label cannot print its allowance again under ANY
+		allowance := newRecordAllowance()
+		allow := func(queryType string, records []string) []string {
+			return allowance.take(domain, queryType, records, r.printsValues())
+		}
+		outputRecordsWith := func(items interface{}, queryType string, bound func(string, []string) []string) {
 			if hostOnly && hostPrinted {
 				return
 			}
@@ -1234,7 +1241,7 @@ func (r *Runner) worker() {
 			}
 		}
 		outputRecords := func(items interface{}, queryType string) {
-			outputRecordsWith(items, queryType, true)
+			outputRecordsWith(items, queryType, allow)
 		}
 
 		// if response type filter is set, then print filtered records, moved to below from above block
@@ -1286,18 +1293,18 @@ func (r *Runner) worker() {
 			// each type keeps its own allowance, so one type cannot spend
 			// another's
 			allParsedRecords := sliceutil.Merge(
-				r.boundRecords(domain, "A", lowercaseRecords(dnsData.A)),
-				r.boundRecords(domain, "AAAA", lowercaseRecords(dnsData.AAAA)),
-				r.boundRecords(domain, "CNAME", lowercaseRecords(dnsData.CNAME)),
-				r.boundRecords(domain, "MX", lowercaseRecords(dnsData.MX)),
-				r.boundRecords(domain, "PTR", lowercaseRecords(dnsData.PTR)),
-				r.boundRecords(domain, "SOA", lowercaseRecords(sliceutil.Dedupe(dnsData.GetSOARecords()))),
-				r.boundRecords(domain, "NS", lowercaseRecords(dnsData.NS)),
-				r.boundRecords(domain, "TXT", dnsData.TXT),
-				r.boundRecords(domain, "SRV", lowercaseRecords(dnsData.SRV)),
-				r.boundRecords(domain, "CAA", dnsData.CAA),
+				allow("A", lowercaseRecords(dnsData.A)),
+				allow("AAAA", lowercaseRecords(dnsData.AAAA)),
+				allow("CNAME", lowercaseRecords(dnsData.CNAME)),
+				allow("MX", lowercaseRecords(dnsData.MX)),
+				allow("PTR", lowercaseRecords(dnsData.PTR)),
+				allow("SOA", lowercaseRecords(sliceutil.Dedupe(dnsData.GetSOARecords()))),
+				allow("NS", lowercaseRecords(dnsData.NS)),
+				allow("TXT", dnsData.TXT),
+				allow("SRV", lowercaseRecords(dnsData.SRV)),
+				allow("CAA", dnsData.CAA),
 			)
-			outputRecordsWith(allParsedRecords, "ANY", false)
+			outputRecordsWith(allParsedRecords, "ANY", nil)
 		}
 		if r.options.TXT {
 			outputRecords(dnsData.TXT, "TXT")
@@ -1328,16 +1335,6 @@ const maxPrintedRecords = 100
 // says how many the answer listed, so a truncated listing is never mistaken for
 // the whole answer. A value is what is printed for a record: most types list one
 // value per record, and a SOA record lists two, its NS and its Mbox.
-func (r *Runner) boundRecords(domain, queryType string, records []string) []string {
-	if len(records) <= maxPrintedRecords {
-		return records
-	}
-	if notice := truncationNotice(domain, queryType, len(records), maxPrintedRecords, r.printsValues()); notice != "" {
-		gologger.Info().Msg(notice)
-	}
-	return records[:maxPrintedRecords]
-}
-
 // printsValues reports whether the output carries the values of a record type.
 // Without -resp or -resp-only one line is printed for the host, so nothing of
 // the answer is left out and a notice about the bound would describe output
@@ -1359,12 +1356,44 @@ func truncationNotice(domain, queryType string, listed, printed int, printsValue
 // outputRecordType prints the records of one type and reports whether
 // anything was printed.
 func (r *Runner) outputRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse) bool {
-	return r.printRecordType(domain, items, queryType, cdnName, asn, true)
+	allowance := newRecordAllowance()
+	return r.printRecordType(domain, items, queryType, cdnName, asn, func(qt string, records []string) []string {
+		return allowance.take(domain, qt, records, r.printsValues())
+	})
+}
+
+// recordAllowance is the per-type allowance of one host's output. The per-type
+// output and the -any merge share it, so a type is printed at most the bound
+// for the host however many of those paths print it.
+type recordAllowance struct {
+	printed map[string]int
+}
+
+func newRecordAllowance() *recordAllowance {
+	return &recordAllowance{printed: map[string]int{}}
+}
+
+// take keeps what is left of the type's allowance, says how many values the
+// answer listed when it cuts the list, and returns nothing once the allowance
+// is spent.
+func (a *recordAllowance) take(domain, queryType string, records []string, printsValues bool) []string {
+	remaining := maxPrintedRecords - a.printed[queryType]
+	if remaining <= 0 {
+		return nil
+	}
+	if len(records) > remaining {
+		if notice := truncationNotice(domain, queryType, len(records), remaining, printsValues); notice != "" {
+			gologger.Info().Msg(notice)
+		}
+		records = records[:remaining]
+	}
+	a.printed[queryType] += len(records)
+	return records
 }
 
 // printRecordType prints the records of one type, bounding the lines it prints
 // unless the caller already bounded each type it merged.
-func (r *Runner) printRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse, bound bool) bool {
+func (r *Runner) printRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse, bound func(string, []string) []string) bool {
 	var details string
 	if cdnName != "" {
 		details = fmt.Sprintf(" [%s]", cdnName)
@@ -1383,8 +1412,8 @@ func (r *Runner) printRecordType(domain string, items interface{}, queryType, cd
 		}
 	}
 
-	if bound {
-		records = r.boundRecords(domain, queryType, records)
+	if bound != nil {
+		records = bound(queryType, records)
 	}
 
 	for _, item := range records {
