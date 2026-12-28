@@ -68,6 +68,7 @@ type Runner struct {
 	workerErrOnce        sync.Once
 	workerErr            error
 	aurora               *aurora.Aurora
+	asnClient            *asnmap.Client
 	outputTemplate       *fasttemplate.Template
 }
 
@@ -248,6 +249,21 @@ func New(options *Options) (*Runner, error) {
 		hm:                   hm,
 		stats:                stats,
 		aurora:               aurora.New(aurora.WithColors(!options.NoColor)),
+	}
+
+	if options.ASN {
+		asnClient, err := asnmap.NewClient()
+		if err != nil {
+			return nil, fmt.Errorf("could not create asn client: %w", err)
+		}
+		// the lookup leaves from here, so it follows the proxy the scan was
+		// started with like every DNS query does
+		if options.Proxy != "" {
+			if _, err := asnClient.SetProxy([]string{options.Proxy}); err != nil {
+				return nil, fmt.Errorf("could not set the proxy on the asn client: %w", err)
+			}
+		}
+		r.asnClient = asnClient
 	}
 
 	if options.OutputTemplate != "" {
@@ -1139,7 +1155,7 @@ func (r *Runner) worker() {
 				ips, _ = r.dnsx.Lookup(domain)
 			}
 			for _, ip := range ips {
-				if data, err := asnmap.DefaultClient.GetData(ip); err == nil {
+				if data, err := r.lookupASN(ip); err == nil {
 					results = append(results, data...)
 				}
 			}
@@ -1303,6 +1319,19 @@ func (r *Runner) worker() {
 
 // outputRecordType prints the records of one type and reports whether
 // anything was printed.
+// lookupASN asks the ASN service about one address, with the client the scan
+// built so the request follows its proxy.
+func (r *Runner) lookupASN(ip string) ([]*asnmap.Response, error) {
+	client := r.asnClient
+	if client == nil {
+		client = asnmap.DefaultClient
+	}
+	if client == nil {
+		return nil, errors.New("no asn client")
+	}
+	return client.GetData(ip)
+}
+
 func (r *Runner) outputRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse) bool {
 	var details string
 	if cdnName != "" {
