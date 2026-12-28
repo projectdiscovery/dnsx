@@ -1185,11 +1185,14 @@ func (r *Runner) worker() {
 					AsNumber:  fmt.Sprintf("AS%v", results[0].ASN),
 					AsName:    results[0].Org,
 					AsCountry: results[0].Country,
-					// the counts travel with the result: -silent drops the notice
-					// above, and a reader still needs to know the enrichment was
-					// made from part of the answer
-					AsAddressesTotal:    listed,
-					AsAddressesLookedUp: len(ips),
+				}
+				// The counts are set only when the answer was cut: -silent drops
+				// the notice above, and their presence alone says the enrichment
+				// was made from part of the answer. An ordinary host keeps the
+				// output it had.
+				if listed > len(ips) {
+					dnsData.ASN.AsAddressesTotal = listed
+					dnsData.ASN.AsAddressesLookedUp = len(ips)
 				}
 				dnsData.ASN.AsRange = uniqueCIDRs(cidrs)
 			}

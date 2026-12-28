@@ -80,12 +80,6 @@ func TestRunner_boundsASNLookupsPerHost(t *testing.T) {
 	asnmap.PDCPApiKey = "00000000-0000-0000-0000-000000000000"
 	t.Cleanup(func() { asnmap.PDCPApiKey = key })
 
-	client, err := asnmap.NewClient()
-	require.NoError(t, err)
-	defaultClient := asnmap.DefaultClient
-	asnmap.DefaultClient = client
-	t.Cleanup(func() { asnmap.DefaultClient = defaultClient })
-
 	var a []dns.RR
 	for i := 0; i < addresses; i++ {
 		a = append(a, &dns.A{
@@ -118,12 +112,6 @@ func TestRunner_reportsASNAddressCountsInJSON(t *testing.T) {
 	asnmap.PDCPApiKey = "00000000-0000-0000-0000-000000000000"
 	t.Cleanup(func() { asnmap.PDCPApiKey = key })
 
-	client, err := asnmap.NewClient()
-	require.NoError(t, err)
-	defaultClient := asnmap.DefaultClient
-	asnmap.DefaultClient = client
-	t.Cleanup(func() { asnmap.DefaultClient = defaultClient })
-
 	var a []dns.RR
 	for i := 0; i < addresses; i++ {
 		a = append(a, &dns.A{
@@ -145,4 +133,33 @@ func TestRunner_reportsASNAddressCountsInJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry), "the line is JSON: %s", lines[0])
 	require.Equal(t, addresses, entry.ASN.Total, "the result carries how many addresses the answer listed")
 	require.Equal(t, 100, entry.ASN.LookedUp, "the result carries how many were looked up")
+}
+
+// An ordinary host keeps the output it had: the counts appear only when the
+// answer was cut, so their presence alone says the enrichment is partial.
+func TestRunner_leavesASNCountsOffAnAnswerUnderTheBound(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"input":"93.184.216.1","as_number":"AS15133","as_name":"EDGECAST","as_country":"US","as_range":["93.184.216.0/24"]}]`))
+	}))
+	defer api.Close()
+
+	t.Setenv("SERVER_URL", api.URL)
+	key := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "00000000-0000-0000-0000-000000000000"
+	t.Cleanup(func() { asnmap.PDCPApiKey = key })
+
+	resolver := startASNResolver(t, map[uint16][]dns.RR{dns.TypeA: {
+		&dns.A{Hdr: dns.RR_Header{Name: "one.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: net.IPv4(93, 184, 216, 1).To4()},
+	}})
+
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"one.example.com"}, Options{A: true, ASN: true, JSON: true, Silent: true, Retries: 1})
+	require.NotEmpty(t, lines)
+
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry))
+	asn, ok := entry["asn"].(map[string]any)
+	require.True(t, ok, "the result carries the ASN object: %s", lines[0])
+	require.NotContains(t, asn, "as-addresses-total", "a whole answer says nothing about a bound")
+	require.NotContains(t, asn, "as-addresses-looked-up")
 }
