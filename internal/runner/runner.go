@@ -1031,12 +1031,6 @@ func (r *Runner) recordWorkerError(err error) {
 	r.workerErrOnce.Do(func() { r.workerErr = err })
 }
 
-// maxASNLookups bounds the addresses looked up for one host. A DNS answer
-// carries up to about four thousand addresses inside the 64 KiB a message
-// allows, and every one of them is a request to the ASN service, so the answer
-// would otherwise decide how much of the user's quota a single host spends.
-const maxASNLookups = 100
-
 func (r *Runner) worker() {
 	defer r.wgresolveworkers.Done()
 	// the host this worker is looking up, released when it is done with it
@@ -1160,10 +1154,6 @@ func (r *Runner) worker() {
 			ips := asnLookupTargets(domain, dnsData.A, dnsData.AAAA)
 			if len(ips) == 0 {
 				ips, _ = r.dnsx.Lookup(domain)
-			}
-			if len(ips) > maxASNLookups {
-				gologger.Info().Msgf("%s: answer lists %d addresses, looking up the first %d", domain, len(ips), maxASNLookups)
-				ips = ips[:maxASNLookups]
 			}
 			client, clientErr := r.asnLookupClient()
 			if clientErr != nil {
@@ -1340,15 +1330,6 @@ func (r *Runner) worker() {
 			)
 			outputRecordsWith(allParsedRecords, "ANY", nil)
 		}
-		if r.options.TXT {
-			outputRecords(dnsData.TXT, "TXT")
-		}
-		if r.options.SRV {
-			outputRecords(dnsData.SRV, "SRV")
-		}
-		if r.options.CAA {
-			outputRecords(dnsData.CAA, "CAA")
-		}
 		// with -axfr alone the transfer is the result, also when the zone
 		// apex has no A record to print
 		if hasAxfrData && !r.options.explicitRecordTypes && !hostPrinted && !r.options.ResponseOnly {
@@ -1365,10 +1346,6 @@ func (r *Runner) worker() {
 // still see every record.
 const maxPrintedRecords = 100
 
-// boundRecords keeps the first maxPrintedRecords values of one record type and
-// says how many the answer listed, so a truncated listing is never mistaken for
-// the whole answer. A value is what is printed for a record: most types list one
-// value per record, and a SOA record lists two, its NS and its Mbox.
 // printsValues reports whether the output carries the values of a record type.
 // Without -resp or -resp-only one line is printed for the host, so nothing of
 // the answer is left out and a notice about the bound would describe output
@@ -1379,7 +1356,8 @@ func (r *Runner) printsValues() bool {
 
 // truncationNotice says how many values an answer listed when only the first
 // few of them are printed. It is empty when nothing was left out, and when no
-// values are printed at all.
+// values are printed at all. A value is what is printed for a record: most types
+// list one value per record, and a SOA record lists two, its NS and its Mbox.
 func truncationNotice(domain, queryType string, listed, printed int, printsValues bool) string {
 	if !printsValues || listed <= printed {
 		return ""
@@ -1470,48 +1448,28 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 }
 
 // recordAllowance is the per-type allowance of one host's output. The per-type
-// output and the -any merge share it, so a type is printed at most the bound
-// for the host however many of those paths print it.
-type recordAllowance struct {
-	printed map[string]int
-	// announced records the types whose answer was already reported as longer
-	// than the bound, so the -any merge does not announce the same answer again
-	announced map[string]bool
-	// printedInFull records the types whose whole answer was already printed
-	// under its own label, so the -any merge does not print those values again
-	printedInFull map[string]bool
-}
+// output and the -any merge share it, so a type is printed at most the bound for
+// the host however many of those paths print it: the first path to print a type
+// takes its allowance, and a later path gets nothing.
+type recordAllowance map[string]bool
 
 func newRecordAllowance() *recordAllowance {
-	return &recordAllowance{printed: map[string]int{}, announced: map[string]bool{}, printedInFull: map[string]bool{}}
+	return &recordAllowance{}
 }
 
-// take keeps what is left of the type's allowance, says how many values the
-// answer listed when it cuts the list, and returns nothing once the allowance
-// is spent.
+// take keeps the type's first maxPrintedRecords values, says how many the answer
+// listed when it cuts the list, and returns nothing for a type another path
+// already printed.
 func (a *recordAllowance) take(domain, queryType string, records []string, printsValues bool) []string {
-	if a.printedInFull[queryType] {
+	if (*a)[queryType] {
 		return nil
 	}
-	remaining := maxPrintedRecords - a.printed[queryType]
-	if remaining <= 0 {
-		return nil
-	}
-	if len(records) > remaining {
-		// the notice is about the answer being longer than the bound, so it is
-		// said once for the type and not when the bound only cut a repeat of
-		// values this host already printed
-		if len(records) > maxPrintedRecords && !a.announced[queryType] {
-			if notice := truncationNotice(domain, queryType, len(records), maxPrintedRecords, printsValues); notice != "" {
-				gologger.Info().Msg(notice)
-				a.announced[queryType] = true
-			}
+	(*a)[queryType] = true
+	if len(records) > maxPrintedRecords {
+		if notice := truncationNotice(domain, queryType, len(records), maxPrintedRecords, printsValues); notice != "" {
+			gologger.Info().Msg(notice)
 		}
-		records = records[:remaining]
-	}
-	a.printed[queryType] += len(records)
-	if len(records) <= maxPrintedRecords {
-		a.printedInFull[queryType] = true
+		records = records[:maxPrintedRecords]
 	}
 	return records
 }
