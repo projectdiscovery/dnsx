@@ -101,3 +101,32 @@ func TestRunner_oneTypePastTheBoundDoesNotSpendAnothers(t *testing.T) {
 	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{ANY: true, ResponseOnly: true, Retries: 1})
 	require.Len(t, lines, maxPrintedRecords+len(txt), "the bounded type stops at the bound and the other still prints whole")
 }
+
+// The notice describes printed output. Without -resp or -resp-only one line is
+// printed for the host, so nothing was left out and the notice would describe
+// output that never happened.
+func TestRunner_truncationNoticeOnlyWhenValuesArePrinted(t *testing.T) {
+	require.Empty(t, truncationNotice("many.example.com", "A", 4000, maxPrintedRecords, false),
+		"no notice when the values are not printed")
+	require.NotEmpty(t, truncationNotice("many.example.com", "A", 4000, maxPrintedRecords, true),
+		"a notice when the values are printed")
+	require.Empty(t, truncationNotice("many.example.com", "A", maxPrintedRecords, maxPrintedRecords, true),
+		"no notice when nothing was left out")
+}
+
+// The domain-only output prints one line for a host whose answer is far past the
+// bound, and says nothing about a bound it did not apply.
+func TestRunner_domainOnlyOutputDoesNotAnnounceTheBound(t *testing.T) {
+	var a []dns.RR
+	for i := 0; i < 300; i++ {
+		a = append(a, &dns.A{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(10, 0, byte(i>>8), byte(i&0xff)).To4(),
+		})
+	}
+	resolver := startRecordResolver(t, map[uint16][]dns.RR{dns.TypeA: a})
+
+	lines, stderr, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{A: true, Retries: 1})
+	require.Len(t, lines, 1, "one line is printed for the host")
+	require.NotContains(t, stderr, "showing the first", "no bound is announced for output that has no values")
+}

@@ -1286,16 +1286,16 @@ func (r *Runner) worker() {
 			// each type keeps its own allowance, so one type cannot spend
 			// another's
 			allParsedRecords := sliceutil.Merge(
-				boundRecords(domain, "A", lowercaseRecords(dnsData.A)),
-				boundRecords(domain, "AAAA", lowercaseRecords(dnsData.AAAA)),
-				boundRecords(domain, "CNAME", lowercaseRecords(dnsData.CNAME)),
-				boundRecords(domain, "MX", lowercaseRecords(dnsData.MX)),
-				boundRecords(domain, "PTR", lowercaseRecords(dnsData.PTR)),
-				boundRecords(domain, "SOA", lowercaseRecords(sliceutil.Dedupe(dnsData.GetSOARecords()))),
-				boundRecords(domain, "NS", lowercaseRecords(dnsData.NS)),
-				boundRecords(domain, "TXT", dnsData.TXT),
-				boundRecords(domain, "SRV", lowercaseRecords(dnsData.SRV)),
-				boundRecords(domain, "CAA", dnsData.CAA),
+				r.boundRecords(domain, "A", lowercaseRecords(dnsData.A)),
+				r.boundRecords(domain, "AAAA", lowercaseRecords(dnsData.AAAA)),
+				r.boundRecords(domain, "CNAME", lowercaseRecords(dnsData.CNAME)),
+				r.boundRecords(domain, "MX", lowercaseRecords(dnsData.MX)),
+				r.boundRecords(domain, "PTR", lowercaseRecords(dnsData.PTR)),
+				r.boundRecords(domain, "SOA", lowercaseRecords(sliceutil.Dedupe(dnsData.GetSOARecords()))),
+				r.boundRecords(domain, "NS", lowercaseRecords(dnsData.NS)),
+				r.boundRecords(domain, "TXT", dnsData.TXT),
+				r.boundRecords(domain, "SRV", lowercaseRecords(dnsData.SRV)),
+				r.boundRecords(domain, "CAA", dnsData.CAA),
 			)
 			outputRecordsWith(allParsedRecords, "ANY", false)
 		}
@@ -1328,12 +1328,32 @@ const maxPrintedRecords = 100
 // says how many the answer listed, so a truncated listing is never mistaken for
 // the whole answer. A value is what is printed for a record: most types list one
 // value per record, and a SOA record lists two, its NS and its Mbox.
-func boundRecords(domain, queryType string, records []string) []string {
+func (r *Runner) boundRecords(domain, queryType string, records []string) []string {
 	if len(records) <= maxPrintedRecords {
 		return records
 	}
-	gologger.Info().Msgf("%s: %s answer lists %d values, showing the first %d", domain, queryType, len(records), maxPrintedRecords)
+	if notice := truncationNotice(domain, queryType, len(records), maxPrintedRecords, r.printsValues()); notice != "" {
+		gologger.Info().Msg(notice)
+	}
 	return records[:maxPrintedRecords]
+}
+
+// printsValues reports whether the output carries the values of a record type.
+// Without -resp or -resp-only one line is printed for the host, so nothing of
+// the answer is left out and a notice about the bound would describe output
+// that never happened.
+func (r *Runner) printsValues() bool {
+	return r.options.Response || r.options.ResponseOnly
+}
+
+// truncationNotice says how many values an answer listed when only the first
+// few of them are printed. It is empty when nothing was left out, and when no
+// values are printed at all.
+func truncationNotice(domain, queryType string, listed, printed int, printsValues bool) string {
+	if !printsValues || listed <= printed {
+		return ""
+	}
+	return fmt.Sprintf("%s: %s answer lists %d values, showing the first %d", domain, queryType, listed, printed)
 }
 
 // outputRecordType prints the records of one type and reports whether
@@ -1364,7 +1384,7 @@ func (r *Runner) printRecordType(domain string, items interface{}, queryType, cd
 	}
 
 	if bound {
-		records = boundRecords(domain, queryType, records)
+		records = r.boundRecords(domain, queryType, records)
 	}
 
 	for _, item := range records {
