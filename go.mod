@@ -8,15 +8,15 @@ require (
 	github.com/pkg/errors v0.9.1
 	github.com/projectdiscovery/asnmap v1.2.0
 	github.com/projectdiscovery/cdncheck v1.4.0
-	github.com/projectdiscovery/clistats v0.1.13
-	github.com/projectdiscovery/goconfig v0.0.5
+	github.com/projectdiscovery/clistats v0.1.14
+	github.com/projectdiscovery/goconfig v0.0.6
 	github.com/projectdiscovery/goflags v0.2.5
-	github.com/projectdiscovery/gologger v1.1.80
-	github.com/projectdiscovery/hmap v0.0.109
+	github.com/projectdiscovery/gologger v1.1.81
+	github.com/projectdiscovery/hmap v0.0.110
 	github.com/projectdiscovery/mapcidr v1.1.97
-	github.com/projectdiscovery/ratelimit v0.1.4
+	github.com/projectdiscovery/ratelimit v0.1.5
 	github.com/projectdiscovery/retryabledns v1.1.1
-	github.com/projectdiscovery/utils v0.12.1
+	github.com/projectdiscovery/utils v0.12.2
 	github.com/stretchr/testify v1.12.1
 	github.com/valyala/fasttemplate v1.2.2
 	golang.org/x/net v0.64.0
@@ -43,7 +43,7 @@ require (
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/ebitengine/purego v0.10.0 // indirect
 	github.com/fatih/color v1.15.0 // indirect
-	github.com/gaissmai/bart v0.30.0 // indirect
+	github.com/gaissmai/bart v0.31.2 // indirect
 	github.com/go-ole/go-ole v1.2.6 // indirect
 	github.com/golang/snappy v0.0.4 // indirect
 	github.com/google/go-github/v92 v92.0.0 // indirect
@@ -70,8 +70,8 @@ require (
 	github.com/projectdiscovery/freeport v0.0.8 // indirect
 	github.com/projectdiscovery/gcache v0.0.0-20241015120333-12546c6e3f4c // indirect
 	github.com/projectdiscovery/machineid v0.0.0-20250715113114-c77eb3567582 // indirect
-	github.com/projectdiscovery/networkpolicy v0.1.62 // indirect
-	github.com/projectdiscovery/retryablehttp-go v1.3.40 // indirect
+	github.com/projectdiscovery/networkpolicy v0.1.64 // indirect
+	github.com/projectdiscovery/retryablehttp-go v1.3.41 // indirect
 	github.com/refraction-networking/utls v1.8.2 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/rogpeppe/go-internal v1.12.0 // indirect
