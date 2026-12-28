@@ -1,12 +1,17 @@
 package runner
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	asnmap "github.com/projectdiscovery/asnmap/libs"
+	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/levels"
+	gwriter "github.com/projectdiscovery/gologger/writer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,4 +68,77 @@ func TestASNProxyURL(t *testing.T) {
 	require.Equal(t, "socks5://127.0.0.1:1080", asnProxyURL("socks5://127.0.0.1"))
 	require.Equal(t, "socks5://127.0.0.1:9050", asnProxyURL("socks5://127.0.0.1:9050"))
 	require.Equal(t, "socks5://user:pass@127.0.0.1:1080", asnProxyURL("socks5://user:pass@127.0.0.1"))
+}
+
+// The DNS client takes socks5h, asnmap only socks5. The dialer asnmap builds
+// already lets the proxy resolve names.
+func TestASNProxyURLTurnsSocks5hIntoSocks5(t *testing.T) {
+	require.Equal(t, "socks5://127.0.0.1:1080", asnProxyURL("socks5h://127.0.0.1:1080"))
+	require.Equal(t, "socks5://127.0.0.1:1080", asnProxyURL("socks5h://127.0.0.1"))
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = listener.Close() }()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+
+	r := &Runner{options: &Options{Proxy: "socks5h://" + listener.Addr().String()}}
+	_, err = r.asnLookupClient()
+	require.NoError(t, err)
+}
+
+type warningCounter struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (w *warningCounter) Write(data []byte, _ levels.Level) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.lines = append(w.lines, string(data))
+}
+
+// A lookup that fails after the client was built, as with a proxy that wants a
+// login, is reported once per scan with the first error, however many fail.
+func TestASNLookupErrorIsReportedOncePerScan(t *testing.T) {
+	var calls sync.WaitGroup
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "nope", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	t.Setenv("SERVER_URL", server.URL+"/")
+	previousKey := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "test"
+	defer func() { asnmap.PDCPApiKey = previousKey }()
+
+	counter := &warningCounter{}
+	gologger.DefaultLogger.SetWriter(counter)
+	gologger.DefaultLogger.SetMaxLevel(levels.LevelWarning)
+	defer gologger.DefaultLogger.SetWriter(gwriter.NewCLI())
+	defer gologger.DefaultLogger.SetMaxLevel(levels.LevelSilent)
+
+	r := &Runner{options: &Options{}}
+	client, err := r.asnLookupClient()
+	require.NoError(t, err)
+	for i := 0; i < 8; i++ {
+		calls.Add(1)
+		go func() {
+			defer calls.Done()
+			if _, err := client.GetData("10.0.0.1"); err != nil {
+				r.reportASNLookupError(err)
+			}
+		}()
+	}
+	calls.Wait()
+
+	require.Len(t, counter.lines, 1)
+	require.Contains(t, counter.lines[0], "500")
 }

@@ -72,6 +72,7 @@ type Runner struct {
 	asnClient            *asnmap.Client
 	asnClientOnce        sync.Once
 	asnClientErr         error
+	asnLookupErrOnce     sync.Once
 	asnSetupErrOnce      sync.Once
 	outputTemplate       *fasttemplate.Template
 }
@@ -1158,9 +1159,12 @@ func (r *Runner) worker() {
 				r.reportASNSetupError(clientErr)
 			} else {
 				for _, ip := range ips {
-					if data, err := client.GetData(ip); err == nil {
-						results = append(results, data...)
+					data, err := client.GetData(ip)
+					if err != nil {
+						r.reportASNLookupError(err)
+						continue
 					}
+					results = append(results, data...)
 				}
 			}
 			if len(results) > 0 {
@@ -1321,8 +1325,6 @@ func (r *Runner) worker() {
 	}
 }
 
-// outputRecordType prints the records of one type and reports whether
-// anything was printed.
 // lookupASN asks the ASN service about one address or ASN, with a client built
 // once per scan so the request follows the proxy the scan was started with.
 func (r *Runner) lookupASN(input string) ([]*asnmap.Response, error) {
@@ -1366,6 +1368,10 @@ func asnProxyURL(raw string) string {
 	if err != nil {
 		return raw
 	}
+	// asnmap takes socks5 only; its dialer already lets the proxy resolve names
+	if parsed.Scheme == "socks5h" {
+		parsed.Scheme = "socks5"
+	}
 	if parsed.Port() == "" {
 		parsed.Host = net.JoinHostPort(parsed.Hostname(), "1080")
 	}
@@ -1383,6 +1389,17 @@ func (r *Runner) reportASNSetupError(err error) {
 	})
 }
 
+// reportASNLookupError says once why an ASN lookup failed, for example when
+// the proxy needs a login asnmap cannot send. Without it the ASN fields would
+// just be missing from the output.
+func (r *Runner) reportASNLookupError(err error) {
+	r.asnLookupErrOnce.Do(func() {
+		gologger.Warning().Msgf("asn lookup failed, asn data is missing for the hosts it failed for (first error): %s", err)
+	})
+}
+
+// outputRecordType prints the records of one type and reports whether
+// anything was printed.
 func (r *Runner) outputRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse) bool {
 	var details string
 	if cdnName != "" {
