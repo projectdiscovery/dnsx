@@ -436,3 +436,11 @@ func TestRunner_failedLookupFilterModes(t *testing.T) {
 		require.Contains(t, stderr, "[WRN] 1 domains failed to resolve")
 	})
 }
+
+func TestRCodeWithoutName(t *testing.T) {
+	resolver := startRcodeTestDNSServer(t, func(_ string, _ uint16, msg *dns.Msg) {
+		msg.Rcode = 15
+	})
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"example.com"}, Options{A: true, RCode: "15"})
+	require.Equal(t, []string{"example.com [15]"}, lines)
+}
