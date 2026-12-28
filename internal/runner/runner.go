@@ -1374,11 +1374,12 @@ func asnProxyURL(raw string) string {
 
 // reportASNSetupError says once why the ASN client could not be built. Every
 // lookup of the scan would fail the same way, and without this the enrichment
-// would just be missing from the output.
+// would just be missing from the output. It is a warning and not a worker
+// error: a scan whose DNS answers are fine still writes them, and with manual
+// wildcard filtering the buffered answers are only written at the end.
 func (r *Runner) reportASNSetupError(err error) {
 	r.asnSetupErrOnce.Do(func() {
-		gologger.Warning().Msgf("could not set up the asn client: %s", err)
-		r.recordWorkerError(fmt.Errorf("asn client: %w", err))
+		gologger.Warning().Msgf("could not set up the asn client, asn enrichment is off for this scan: %s", err)
 	})
 }
 
