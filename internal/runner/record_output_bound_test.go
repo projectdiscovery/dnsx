@@ -1,0 +1,103 @@
+package runner
+
+import (
+	"fmt"
+	"net"
+	"testing"
+
+	"github.com/miekg/dns"
+	"github.com/stretchr/testify/require"
+)
+
+// startRecordResolver answers one name with the given records.
+func startRecordResolver(t *testing.T, answers map[uint16][]dns.RR) string {
+	t.Helper()
+	var (
+		listener   net.Listener
+		packetConn net.PacketConn
+		resolver   string
+		err        error
+	)
+	for i := 0; i < 10; i++ {
+		listener, err = net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		resolver = listener.Addr().String()
+		packetConn, err = net.ListenPacket("udp", resolver)
+		if err == nil {
+			break
+		}
+		_ = listener.Close()
+	}
+	require.NoError(t, err)
+
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		msg := new(dns.Msg)
+		msg.SetReply(r)
+		if len(r.Question) > 0 {
+			msg.Answer = answers[r.Question[0].Qtype]
+		}
+		if len(msg.Answer) > 0 {
+			msg.Truncated = true
+			if _, isTCP := w.RemoteAddr().(*net.TCPAddr); !isTCP {
+				// the client comes back over tcp where the answer fits
+				msg.Answer = nil
+			} else {
+				msg.Truncated = false
+			}
+		}
+		_ = w.WriteMsg(msg)
+	})
+	for _, server := range []*dns.Server{
+		{Listener: listener, Handler: handler},
+		{PacketConn: packetConn, Handler: handler},
+	} {
+		go func() {
+			_ = server.ActivateAndServe()
+		}()
+		t.Cleanup(func() { _ = server.Shutdown() })
+	}
+	return resolver
+}
+
+// -any merges the record types for display, and each type keeps its own
+// allowance: one type cannot spend another's.
+func TestRunner_anyKeepsAPerTypeAllowance(t *testing.T) {
+	var a, txt []dns.RR
+	for i := 0; i < 60; i++ {
+		a = append(a, &dns.A{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(10, 0, byte(i>>8), byte(i&0xff)).To4(),
+		})
+		txt = append(txt, &dns.TXT{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60},
+			Txt: []string{fmt.Sprintf("value-%02d", i)},
+		})
+	}
+	everything := append(append([]dns.RR{}, a...), txt...)
+	resolver := startRecordResolver(t, map[uint16][]dns.RR{dns.TypeA: a, dns.TypeTXT: txt, dns.TypeANY: everything})
+
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{ANY: true, ResponseOnly: true, Retries: 1})
+	require.Len(t, lines, len(a)+len(txt), "each type keeps its own allowance under -any")
+}
+
+// One type past the bound stops at it, and the other types are unaffected.
+func TestRunner_oneTypePastTheBoundDoesNotSpendAnothers(t *testing.T) {
+	var a, txt []dns.RR
+	for i := 0; i < 300; i++ {
+		a = append(a, &dns.A{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(10, 0, byte(i>>8), byte(i&0xff)).To4(),
+		})
+	}
+	for i := 0; i < 5; i++ {
+		txt = append(txt, &dns.TXT{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60},
+			Txt: []string{fmt.Sprintf("value-%02d", i)},
+		})
+	}
+	everything := append(append([]dns.RR{}, a...), txt...)
+	resolver := startRecordResolver(t, map[uint16][]dns.RR{dns.TypeA: a, dns.TypeTXT: txt, dns.TypeANY: everything})
+
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{ANY: true, ResponseOnly: true, Retries: 1})
+	require.Len(t, lines, maxPrintedRecords+len(txt), "the bounded type stops at the bound and the other still prints whole")
+}

@@ -1215,13 +1215,16 @@ func (r *Runner) worker() {
 		// per type.
 		hostOnly := !r.options.Response && !r.options.ResponseOnly
 		hostPrinted := false
-		outputRecords := func(items interface{}, queryType string) {
+		outputRecordsWith := func(items interface{}, queryType string, bound bool) {
 			if hostOnly && hostPrinted {
 				return
 			}
-			if r.outputRecordType(domain, items, queryType, dnsData.CDNName, dnsData.ASN) {
+			if r.printRecordType(domain, items, queryType, dnsData.CDNName, dnsData.ASN, bound) {
 				hostPrinted = true
 			}
+		}
+		outputRecords := func(items interface{}, queryType string) {
+			outputRecordsWith(items, queryType, true)
 		}
 
 		// if response type filter is set, then print filtered records, moved to below from above block
@@ -1270,19 +1273,21 @@ func (r *Runner) worker() {
 			// the merged list is printed under the ANY label, so normalize
 			// each record type here: TXT and CAA values stay as-is, the
 			// rest are lowercased like their per-type output
+			// each type keeps its own allowance, so one type cannot spend
+			// another's
 			allParsedRecords := sliceutil.Merge(
-				lowercaseRecords(dnsData.A),
-				lowercaseRecords(dnsData.AAAA),
-				lowercaseRecords(dnsData.CNAME),
-				lowercaseRecords(dnsData.MX),
-				lowercaseRecords(dnsData.PTR),
-				lowercaseRecords(sliceutil.Dedupe(dnsData.GetSOARecords())),
-				lowercaseRecords(dnsData.NS),
-				dnsData.TXT,
-				lowercaseRecords(dnsData.SRV),
-				dnsData.CAA,
+				boundRecords(domain, "A", lowercaseRecords(dnsData.A)),
+				boundRecords(domain, "AAAA", lowercaseRecords(dnsData.AAAA)),
+				boundRecords(domain, "CNAME", lowercaseRecords(dnsData.CNAME)),
+				boundRecords(domain, "MX", lowercaseRecords(dnsData.MX)),
+				boundRecords(domain, "PTR", lowercaseRecords(dnsData.PTR)),
+				boundRecords(domain, "SOA", lowercaseRecords(sliceutil.Dedupe(dnsData.GetSOARecords()))),
+				boundRecords(domain, "NS", lowercaseRecords(dnsData.NS)),
+				boundRecords(domain, "TXT", dnsData.TXT),
+				boundRecords(domain, "SRV", lowercaseRecords(dnsData.SRV)),
+				boundRecords(domain, "CAA", dnsData.CAA),
 			)
-			outputRecords(allParsedRecords, "ANY")
+			outputRecordsWith(allParsedRecords, "ANY", false)
 		}
 		if r.options.TXT {
 			outputRecords(dnsData.TXT, "TXT")
@@ -1309,9 +1314,27 @@ func (r *Runner) worker() {
 // still see every record.
 const maxPrintedRecords = 100
 
+// boundRecords keeps the first maxPrintedRecords values of one record type and
+// says how many the answer listed, so a truncated listing is never mistaken for
+// the whole answer. A value is what is printed for a record: most types list one
+// value per record, and a SOA record lists two, its NS and its Mbox.
+func boundRecords(domain, queryType string, records []string) []string {
+	if len(records) <= maxPrintedRecords {
+		return records
+	}
+	gologger.Info().Msgf("%s: %s answer lists %d values, showing the first %d", domain, queryType, len(records), maxPrintedRecords)
+	return records[:maxPrintedRecords]
+}
+
 // outputRecordType prints the records of one type and reports whether
 // anything was printed.
 func (r *Runner) outputRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse) bool {
+	return r.printRecordType(domain, items, queryType, cdnName, asn, true)
+}
+
+// printRecordType prints the records of one type, bounding the lines it prints
+// unless the caller already bounded each type it merged.
+func (r *Runner) printRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse, bound bool) bool {
 	var details string
 	if cdnName != "" {
 		details = fmt.Sprintf(" [%s]", cdnName)
@@ -1330,11 +1353,11 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 		}
 	}
 
-	for printed, item := range records {
-		if printed == maxPrintedRecords {
-			gologger.Info().Msgf("%s: %s answer carries %d records, showing the first %d", domain, queryType, len(records), maxPrintedRecords)
-			break
-		}
+	if bound {
+		records = boundRecords(domain, queryType, records)
+	}
+
+	for _, item := range records {
 		// domain-name records are case-insensitive and lowercased for
 		// consistent output, but data records like TXT are opaque,
 		// case-sensitive values (SPF, DKIM, verification tokens), and so
