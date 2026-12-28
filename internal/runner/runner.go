@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"net"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -71,6 +72,7 @@ type Runner struct {
 	asnClient            *asnmap.Client
 	asnClientOnce        sync.Once
 	asnClientErr         error
+	asnSetupErrOnce      sync.Once
 	outputTemplate       *fasttemplate.Template
 }
 
@@ -1151,9 +1153,14 @@ func (r *Runner) worker() {
 			if len(ips) == 0 {
 				ips, _ = r.dnsx.Lookup(domain)
 			}
-			for _, ip := range ips {
-				if data, err := r.lookupASN(ip); err == nil {
-					results = append(results, data...)
+			client, clientErr := r.asnLookupClient()
+			if clientErr != nil {
+				r.reportASNSetupError(clientErr)
+			} else {
+				for _, ip := range ips {
+					if data, err := client.GetData(ip); err == nil {
+						results = append(results, data...)
+					}
 				}
 			}
 			if len(results) > 0 {
@@ -1327,17 +1334,18 @@ func (r *Runner) lookupASN(input string) ([]*asnmap.Response, error) {
 }
 
 func (r *Runner) asnLookupClient() (*asnmap.Client, error) {
-	if r.asnClient != nil {
-		return r.asnClient, nil
-	}
 	r.asnClientOnce.Do(func() {
+		// a caller or a test may have set the client already
+		if r.asnClient != nil {
+			return
+		}
 		client, err := asnmap.NewClient()
 		if err != nil {
 			r.asnClientErr = err
 			return
 		}
 		if r.options != nil && r.options.Proxy != "" {
-			if _, err := client.SetProxy([]string{r.options.Proxy}); err != nil {
+			if _, err := client.SetProxy([]string{asnProxyURL(r.options.Proxy)}); err != nil {
 				r.asnClientErr = err
 				return
 			}
@@ -1348,6 +1356,30 @@ func (r *Runner) asnLookupClient() (*asnmap.Client, error) {
 		return nil, r.asnClientErr
 	}
 	return r.asnClient, nil
+}
+
+// asnProxyURL gives a socks proxy the port the scan dialer would have used for
+// it. asnmap dials the proxy before the request to check it, with the port it
+// reads from the URL, so a bare host fails there while the DNS side works.
+func asnProxyURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	if parsed.Port() == "" {
+		parsed.Host = net.JoinHostPort(parsed.Hostname(), "1080")
+	}
+	return parsed.String()
+}
+
+// reportASNSetupError says once why the ASN client could not be built. Every
+// lookup of the scan would fail the same way, and without this the enrichment
+// would just be missing from the output.
+func (r *Runner) reportASNSetupError(err error) {
+	r.asnSetupErrOnce.Do(func() {
+		gologger.Warning().Msgf("could not set up the asn client: %s", err)
+		r.recordWorkerError(fmt.Errorf("asn client: %w", err))
+	})
 }
 
 func (r *Runner) outputRecordType(domain string, items interface{}, queryType, cdnName string, asn *dnsx.AsnResponse) bool {

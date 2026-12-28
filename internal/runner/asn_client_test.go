@@ -56,3 +56,11 @@ func TestASNClientIsBuiltOncePerScan(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, first, second)
 }
+
+// A socks proxy written without a port means 1080 for the scan dialer, and has
+// to mean the same for the ASN client, which dials the proxy itself to check it.
+func TestASNProxyURL(t *testing.T) {
+	require.Equal(t, "socks5://127.0.0.1:1080", asnProxyURL("socks5://127.0.0.1"))
+	require.Equal(t, "socks5://127.0.0.1:9050", asnProxyURL("socks5://127.0.0.1:9050"))
+	require.Equal(t, "socks5://user:pass@127.0.0.1:1080", asnProxyURL("socks5://user:pass@127.0.0.1"))
+}
