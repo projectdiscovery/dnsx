@@ -53,6 +53,13 @@ type AsnResponse struct {
 	AsName    string   `json:"as-name,omitempty" csv:"as_name"`
 	AsCountry string   `json:"as-country,omitempty" csv:"as_country"`
 	AsRange   []string `json:"as-range,omitempty" csv:"as_range"`
+	// AsAddressesTotal is how many addresses the answer listed, and
+	// AsAddressesLookedUp how many of them were looked up. They differ when the
+	// answer carried more addresses than one host may look up, so a reader can
+	// tell a partial enrichment from a complete one without the notice that the
+	// silent mode drops.
+	AsAddressesTotal    int `json:"as-addresses-total,omitempty" csv:"as_addresses_total"`
+	AsAddressesLookedUp int `json:"as-addresses-looked-up,omitempty" csv:"as_addresses_looked_up"`
 }
 
 func (o *AsnResponse) String() string {

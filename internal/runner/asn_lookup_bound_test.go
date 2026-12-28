@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -100,4 +101,48 @@ func TestRunner_boundsASNLookupsPerHost(t *testing.T) {
 	// test fails on the code it was written for instead of failing to build
 	require.LessOrEqual(t, atomic.LoadInt64(&lookups), int64(100), fmt.Sprintf("%d addresses cost at most %d lookups", addresses, 100))
 	require.NotZero(t, atomic.LoadInt64(&lookups), "the addresses that are within the bound are looked up")
+}
+
+// The silent mode drops the notice about the bound, so the counts travel with
+// the result: a reader can tell a partial enrichment from a complete one.
+func TestRunner_reportsASNAddressCountsInJSON(t *testing.T) {
+	const addresses = 300
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"input":"93.184.216.1","as_number":"AS15133","as_name":"EDGECAST","as_country":"US","as_range":["93.184.216.0/24"]}]`))
+	}))
+	defer api.Close()
+
+	t.Setenv("SERVER_URL", api.URL)
+	key := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "00000000-0000-0000-0000-000000000000"
+	t.Cleanup(func() { asnmap.PDCPApiKey = key })
+
+	client, err := asnmap.NewClient()
+	require.NoError(t, err)
+	defaultClient := asnmap.DefaultClient
+	asnmap.DefaultClient = client
+	t.Cleanup(func() { asnmap.DefaultClient = defaultClient })
+
+	var a []dns.RR
+	for i := 0; i < addresses; i++ {
+		a = append(a, &dns.A{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(93, 184, byte(i>>8), byte(i&0xff)).To4(),
+		})
+	}
+	resolver := startASNResolver(t, map[uint16][]dns.RR{dns.TypeA: a})
+
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{A: true, ASN: true, JSON: true, Silent: true, Retries: 1})
+	require.NotEmpty(t, lines)
+
+	var entry struct {
+		ASN struct {
+			Total    int `json:"as-addresses-total"`
+			LookedUp int `json:"as-addresses-looked-up"`
+		} `json:"asn"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry), "the line is JSON: %s", lines[0])
+	require.Equal(t, addresses, entry.ASN.Total, "the result carries how many addresses the answer listed")
+	require.Equal(t, 100, entry.ASN.LookedUp, "the result carries how many were looked up")
 }

@@ -1161,8 +1161,9 @@ func (r *Runner) worker() {
 			if len(ips) == 0 {
 				ips, _ = r.dnsx.Lookup(domain)
 			}
-			if len(ips) > maxASNLookups {
-				gologger.Info().Msgf("%s: answer lists %d addresses, looking up the first %d", domain, len(ips), maxASNLookups)
+			listed := len(ips)
+			if listed > maxASNLookups {
+				gologger.Info().Msgf("%s: answer lists %d addresses, looking up the first %d", domain, listed, maxASNLookups)
 				ips = ips[:maxASNLookups]
 			}
 			client, clientErr := r.asnLookupClient()
@@ -1184,6 +1185,11 @@ func (r *Runner) worker() {
 					AsNumber:  fmt.Sprintf("AS%v", results[0].ASN),
 					AsName:    results[0].Org,
 					AsCountry: results[0].Country,
+					// the counts travel with the result: -silent drops the notice
+					// above, and a reader still needs to know the enrichment was
+					// made from part of the answer
+					AsAddressesTotal:    listed,
+					AsAddressesLookedUp: len(ips),
 				}
 				dnsData.ASN.AsRange = uniqueCIDRs(cidrs)
 			}
