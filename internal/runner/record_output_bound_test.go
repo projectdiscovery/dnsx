@@ -147,3 +147,20 @@ func TestRunner_explicitAndAnyShareTheAllowance(t *testing.T) {
 	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{A: true, ANY: true, ResponseOnly: true, Retries: 1})
 	require.Len(t, lines, maxPrintedRecords, "the type prints its allowance once for the host")
 }
+
+// A host whose answer fits the bound is printed whole, so the -any merge does
+// not announce a truncation when it prints the same values again under ANY.
+func TestRunner_noNoticeWhenTheAnswerFitsTheBound(t *testing.T) {
+	var a []dns.RR
+	for i := 0; i < 60; i++ {
+		a = append(a, &dns.A{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(10, 0, byte(i>>8), byte(i&0xff)).To4(),
+		})
+	}
+	resolver := startRecordResolver(t, map[uint16][]dns.RR{dns.TypeA: a, dns.TypeANY: a})
+
+	lines, stderr, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{A: true, ANY: true, ResponseOnly: true, Retries: 1})
+	require.Len(t, lines, 60, "every value of the answer is printed once")
+	require.NotContains(t, stderr, "showing the first", "no truncation is announced for an answer that fits")
+}

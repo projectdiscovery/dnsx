@@ -1367,27 +1367,45 @@ func (r *Runner) outputRecordType(domain string, items interface{}, queryType, c
 // for the host however many of those paths print it.
 type recordAllowance struct {
 	printed map[string]int
+	// announced records the types whose answer was already reported as longer
+	// than the bound, so the -any merge does not announce the same answer again
+	announced map[string]bool
+	// printedInFull records the types whose whole answer was already printed
+	// under its own label, so the -any merge does not print those values again
+	printedInFull map[string]bool
 }
 
 func newRecordAllowance() *recordAllowance {
-	return &recordAllowance{printed: map[string]int{}}
+	return &recordAllowance{printed: map[string]int{}, announced: map[string]bool{}, printedInFull: map[string]bool{}}
 }
 
 // take keeps what is left of the type's allowance, says how many values the
 // answer listed when it cuts the list, and returns nothing once the allowance
 // is spent.
 func (a *recordAllowance) take(domain, queryType string, records []string, printsValues bool) []string {
+	if a.printedInFull[queryType] {
+		return nil
+	}
 	remaining := maxPrintedRecords - a.printed[queryType]
 	if remaining <= 0 {
 		return nil
 	}
 	if len(records) > remaining {
-		if notice := truncationNotice(domain, queryType, len(records), remaining, printsValues); notice != "" {
-			gologger.Info().Msg(notice)
+		// the notice is about the answer being longer than the bound, so it is
+		// said once for the type and not when the bound only cut a repeat of
+		// values this host already printed
+		if len(records) > maxPrintedRecords && !a.announced[queryType] {
+			if notice := truncationNotice(domain, queryType, len(records), maxPrintedRecords, printsValues); notice != "" {
+				gologger.Info().Msg(notice)
+				a.announced[queryType] = true
+			}
 		}
 		records = records[:remaining]
 	}
 	a.printed[queryType] += len(records)
+	if len(records) <= maxPrintedRecords {
+		a.printedInFull[queryType] = true
+	}
 	return records
 }
 
