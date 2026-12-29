@@ -234,3 +234,47 @@ func TestRunner_asnLookedUpCountExcludesTheInputAddress(t *testing.T) {
 	require.Equal(t, 150, entry.ASN.Total, "the answer listed 150 addresses")
 	require.Equal(t, 99, entry.ASN.LookedUp, "the cap spends one of its hundred on the input address")
 }
+
+// An answer with no address of its own is enriched from a separate lookup, so
+// the counts have to describe that lookup: otherwise a cut there reports zero of
+// zero and -silent leaves no sign that the enrichment was partial.
+func TestRunner_reportsACutFallbackASNLookup(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"first_ip":"93.184.216.0","last_ip":"93.184.216.255","asn":15133,"country":"US","org":"EDGECAST"}]`))
+	}))
+	defer api.Close()
+
+	t.Setenv("SERVER_URL", api.URL)
+	key := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "00000000-0000-0000-0000-000000000000"
+	t.Cleanup(func() { asnmap.PDCPApiKey = key })
+
+	var a []dns.RR
+	for i := 0; i < 150; i++ {
+		a = append(a, &dns.A{
+			Hdr: dns.RR_Header{Name: "txt.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(93, 184, byte(i>>8), byte(i&0xff)).To4(),
+		})
+	}
+	txt := []dns.RR{&dns.TXT{
+		Hdr: dns.RR_Header{Name: "txt.example.com.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60},
+		Txt: []string{"hello"},
+	}}
+	resolver := startASNResolver(t, map[uint16][]dns.RR{dns.TypeA: a, dns.TypeTXT: txt})
+
+	// -txt queries only the TXT record, so the answer carries no address and the
+	// enrichment falls back to a fresh lookup
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"txt.example.com"}, Options{TXT: true, ASN: true, JSON: true, Silent: true, Retries: 1})
+	require.NotEmpty(t, lines)
+
+	var entry struct {
+		ASN struct {
+			Total    int `json:"as-addresses-total"`
+			LookedUp int `json:"as-addresses-looked-up"`
+		} `json:"asn"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry), "the line is JSON: %s", lines[0])
+	require.Equal(t, 150, entry.ASN.Total, "the fallback lookup listed 150 addresses")
+	require.Equal(t, 100, entry.ASN.LookedUp, "the cap looked up the first hundred")
+}
