@@ -1031,6 +1031,12 @@ func (r *Runner) recordWorkerError(err error) {
 	r.workerErrOnce.Do(func() { r.workerErr = err })
 }
 
+// maxASNLookups bounds the addresses looked up for one host. A DNS answer
+// carries up to about four thousand addresses inside the 64 KiB a message
+// allows, and every one of them is a request to the ASN service, so the answer
+// would otherwise decide how much of the user's quota a single host spends.
+const maxASNLookups = 100
+
 func (r *Runner) worker() {
 	defer r.wgresolveworkers.Done()
 	// the host this worker is looking up, released when it is done with it
@@ -1152,8 +1158,23 @@ func (r *Runner) worker() {
 		if r.options.ASN {
 			results := []*asnmap.Response{}
 			ips := asnLookupTargets(domain, dnsData.A, dnsData.AAAA)
+			// The total is what the answer listed, which is not the same as the
+			// lookup targets: an IP input is looked up as itself even when the
+			// answer carries no address of its own (a PTR-only answer).
+			answerAddresses := len(dnsData.A) + len(dnsData.AAAA)
+			// An answer with no address of its own is enriched from a separate
+			// lookup, and those addresses are what the counts describe then,
+			// otherwise a cut there would report zero of zero and say nothing.
+			fromFallback := false
 			if len(ips) == 0 {
 				ips, _ = r.dnsx.Lookup(domain)
+				answerAddresses = len(ips)
+				fromFallback = true
+			}
+			listed := len(ips)
+			if listed > maxASNLookups {
+				gologger.Info().Msgf("%s: answer lists %d addresses, looking up the first %d", domain, listed, maxASNLookups)
+				ips = ips[:maxASNLookups]
 			}
 			client, clientErr := r.asnLookupClient()
 			if clientErr != nil {
@@ -1174,6 +1195,18 @@ func (r *Runner) worker() {
 					AsNumber:  fmt.Sprintf("AS%v", results[0].ASN),
 					AsName:    results[0].Org,
 					AsCountry: results[0].Country,
+				}
+				// The counts are set only when the answer was cut: -silent drops
+				// the notice above, and their presence alone says the enrichment
+				// was made from part of the answer. An ordinary host keeps the
+				// output it had.
+				if listed > len(ips) {
+					lookedUp := answerAddressCount(ips, dnsData.A, dnsData.AAAA)
+					if fromFallback {
+						lookedUp = len(ips)
+					}
+					dnsData.ASN.AsAddressesTotal = answerAddresses
+					dnsData.ASN.AsAddressesLookedUp = lookedUp
 				}
 				dnsData.ASN.AsRange = uniqueCIDRs(cidrs)
 			}

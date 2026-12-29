@@ -197,13 +197,45 @@ func asnLookupTargets(input string, a, aaaa []string) []string {
 	if iputil.IsIP(input) {
 		add(input)
 	}
-	for _, ip := range a {
-		add(ip)
-	}
-	for _, ip := range aaaa {
-		add(ip)
+	// Alternate the families: the caller caps this list, and listing every A
+	// address first would leave the IPv6 addresses out of the lookup whenever
+	// a host has more A addresses than the cap.
+	for i := 0; i < len(a) || i < len(aaaa); i++ {
+		if i < len(a) {
+			add(a[i])
+		}
+		if i < len(aaaa) {
+			add(aaaa[i])
+		}
 	}
 	return targets
+}
+
+// answerAddressCount reports how many of the looked-up targets came from the
+// answer. An IP input is looked up as itself, and that address is not one the
+// answer listed, so counting every target would claim a lookup that the total
+// does not include.
+func answerAddressCount(targets, a, aaaa []string) int {
+	answer := make(map[string]struct{}, len(a)+len(aaaa))
+	normalize := func(ip string) string {
+		if parsed := net.ParseIP(ip); parsed != nil {
+			return parsed.String()
+		}
+		return ip
+	}
+	for _, ip := range a {
+		answer[normalize(ip)] = struct{}{}
+	}
+	for _, ip := range aaaa {
+		answer[normalize(ip)] = struct{}{}
+	}
+	count := 0
+	for _, target := range targets {
+		if _, ok := answer[normalize(target)]; ok {
+			count++
+		}
+	}
+	return count
 }
 
 func uniqueCIDRs(cidrs []*net.IPNet) []string {

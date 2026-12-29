@@ -63,3 +63,18 @@ func TestResponseDataJSONNilAndNonMutating(t *testing.T) {
 	require.Equal(t, rawMsg, resp.RawResp, "JSON() must not mutate caller RawResp")
 	require.Len(t, resp.AllRecords, 1, "JSON(WithoutAllRecords()) must not mutate caller AllRecords")
 }
+
+// The counts are set only when the answer was cut, so an ordinary host keeps the
+// text output it had and a partial enrichment says so where -silent drops the
+// notice.
+func TestAsnResponseStringReportsACutEnrichment(t *testing.T) {
+	plain := &AsnResponse{AsNumber: "AS15133", AsName: "EDGECAST", AsCountry: "US"}
+	if got, want := plain.String(), "[AS15133, EDGECAST, US]"; got != want {
+		t.Errorf("String() = %q, want %q", got, want)
+	}
+
+	cut := &AsnResponse{AsNumber: "AS15133", AsName: "EDGECAST", AsCountry: "US", AsAddressesTotal: 150, AsAddressesLookedUp: 100}
+	if got, want := cut.String(), "[AS15133, EDGECAST, US] [100 of 150 addresses]"; got != want {
+		t.Errorf("String() = %q, want %q", got, want)
+	}
+}
