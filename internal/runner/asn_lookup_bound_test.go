@@ -172,7 +172,7 @@ func TestRunner_asnCountsDescribeTheAnswerNotTheInputAddress(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		lookedUp.Store(r.URL.Query().Get("ip"))
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"input":"93.184.216.1","as_number":"AS15133","as_name":"EDGECAST","as_country":"US","as_range":["93.184.216.0/24"]}]`))
+		_, _ = w.Write([]byte(`[{"first_ip":"93.184.216.0","last_ip":"93.184.216.255","asn":15133,"country":"US","org":"EDGECAST"}]`))
 	}))
 	defer api.Close()
 
@@ -192,7 +192,45 @@ func TestRunner_asnCountsDescribeTheAnswerNotTheInputAddress(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry))
 	asn, ok := entry["asn"].(map[string]any)
 	require.True(t, ok, "the result carries the ASN object: %s", lines[0])
-	require.Contains(t, asn, "as-number", "the input address was looked up")
+	require.Equal(t, "AS15133", asn["as-number"], "the input address was looked up")
 	require.NotContains(t, asn, "as-addresses-total", "a PTR-only answer lists no address")
 	require.NotContains(t, asn, "as-addresses-looked-up")
+}
+
+// An IP input is looked up as itself, and that address is not one the answer
+// listed: the looked-up count describes the answer, so it does not include it.
+func TestRunner_asnLookedUpCountExcludesTheInputAddress(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"first_ip":"93.184.216.0","last_ip":"93.184.216.255","asn":15133,"country":"US","org":"EDGECAST"}]`))
+	}))
+	defer api.Close()
+
+	t.Setenv("SERVER_URL", api.URL)
+	key := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "00000000-0000-0000-0000-000000000000"
+	t.Cleanup(func() { asnmap.PDCPApiKey = key })
+
+	// the answer lists 150 addresses and none of them is the input
+	var a []dns.RR
+	for i := 0; i < 150; i++ {
+		a = append(a, &dns.A{
+			Hdr: dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.IPv4(93, 184, byte(i>>8), byte(i&0xff)).To4(),
+		})
+	}
+	resolver := startASNResolver(t, map[uint16][]dns.RR{dns.TypeA: a})
+
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"93.184.216.200"}, Options{A: true, ASN: true, JSON: true, Silent: true, Retries: 1})
+	require.NotEmpty(t, lines)
+
+	var entry struct {
+		ASN struct {
+			Total    int `json:"as-addresses-total"`
+			LookedUp int `json:"as-addresses-looked-up"`
+		} `json:"asn"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry), "the line is JSON: %s", lines[0])
+	require.Equal(t, 150, entry.ASN.Total, "the answer listed 150 addresses")
+	require.Equal(t, 99, entry.ASN.LookedUp, "the cap spends one of its hundred on the input address")
 }

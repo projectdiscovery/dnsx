@@ -211,6 +211,33 @@ func asnLookupTargets(input string, a, aaaa []string) []string {
 	return targets
 }
 
+// answerAddressCount reports how many of the looked-up targets came from the
+// answer. An IP input is looked up as itself, and that address is not one the
+// answer listed, so counting every target would claim a lookup that the total
+// does not include.
+func answerAddressCount(targets, a, aaaa []string) int {
+	answer := make(map[string]struct{}, len(a)+len(aaaa))
+	normalize := func(ip string) string {
+		if parsed := net.ParseIP(ip); parsed != nil {
+			return parsed.String()
+		}
+		return ip
+	}
+	for _, ip := range a {
+		answer[normalize(ip)] = struct{}{}
+	}
+	for _, ip := range aaaa {
+		answer[normalize(ip)] = struct{}{}
+	}
+	count := 0
+	for _, target := range targets {
+		if _, ok := answer[normalize(target)]; ok {
+			count++
+		}
+	}
+	return count
+}
+
 func uniqueCIDRs(cidrs []*net.IPNet) []string {
 	out := make([]string, 0, len(cidrs))
 	seen := make(map[string]struct{}, len(cidrs))

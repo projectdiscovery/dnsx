@@ -1196,7 +1196,7 @@ func (r *Runner) worker() {
 				// output it had.
 				if listed > len(ips) {
 					dnsData.ASN.AsAddressesTotal = answerAddresses
-					dnsData.ASN.AsAddressesLookedUp = len(ips)
+					dnsData.ASN.AsAddressesLookedUp = answerAddressCount(ips, dnsData.A, dnsData.AAAA)
 				}
 				dnsData.ASN.AsRange = uniqueCIDRs(cidrs)
 			}
