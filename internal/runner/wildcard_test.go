@@ -68,6 +68,21 @@ func TestRunner_wildcardDomainFilteringAAAAOnlyHosts(t *testing.T) {
 	require.ElementsMatch(t, []string{"keepv6.example.org"}, results)
 }
 
+func TestRunner_wildcardDomainFilteringKeepsAHostWhoseAAAARecordIsItsOwn(t *testing.T) {
+	resolver, shutdown := startWildcardTestDNSServer(t)
+	defer shutdown()
+
+	// mixed.example.io answers A with the wildcard address and AAAA with an
+	// address of its own, so the host exists: the A match alone must not make it
+	// a wildcard.
+	results := runWildcardTestRunnerLinesWithResolver(t, resolver, []string{
+		"mixed.example.io",
+		"wild.example.io",
+	}, &Options{WildcardDomain: "example.io"})
+
+	require.ElementsMatch(t, []string{"mixed.example.io"}, results)
+}
+
 func TestRunner_wildcardDomainFilteringNormalizesInput(t *testing.T) {
 	results := runWildcardTestRunner(t, &Options{WildcardDomain: "*.Example.COM."})
 	require.ElementsMatch(t, []string{
@@ -370,6 +385,7 @@ func wildcardTestARecords(question string) []string {
 	question = strings.ToLower(question)
 	records := map[string][]string{
 		"example.com":        {"9.9.9.9"},
+		"mixed.example.io":   {"2.2.2.2"},
 		"keep.example.com":   {"1.1.1.1"},
 		"mixed.example.com":  {"2.2.2.2", "8.8.8.8"},
 		"wild1.example.com":  {"2.2.2.2"},
@@ -382,6 +398,9 @@ func wildcardTestARecords(question string) []string {
 	if strings.HasSuffix(question, ".example.com") {
 		return []string{"2.2.2.2"}
 	}
+	if strings.HasSuffix(question, ".example.io") {
+		return []string{"2.2.2.2"}
+	}
 	return nil
 }
 
@@ -389,6 +408,7 @@ func wildcardTestAAAARecords(question string) []string {
 	question = strings.ToLower(question)
 	records := map[string][]string{
 		"keepv6.example.org":  {"2001:db8::2"},
+		"mixed.example.io":    {"2001:db8::9"},
 		"v6wild1.example.org": {"2001:db8::1"},
 		"v6wild2.example.org": {"2001:db8::1"},
 	}
@@ -396,6 +416,9 @@ func wildcardTestAAAARecords(question string) []string {
 		return answer
 	}
 	if strings.HasSuffix(question, ".example.org") {
+		return []string{"2001:db8::1"}
+	}
+	if strings.HasSuffix(question, ".example.io") {
 		return []string{"2001:db8::1"}
 	}
 	return nil

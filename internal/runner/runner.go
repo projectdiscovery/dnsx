@@ -1633,16 +1633,18 @@ func (r *Runner) wildcardWorker() {
 		}
 		r.ensureWildcardRoot(job.root)
 		normalizedHost := normalizeWildcardHost(job.host)
-		if aAnswers := dnsDataAAnswers(dnsdata); len(aAnswers) > 0 {
-			if matched, _ := r.wildcardAResolver.LookupHost(normalizedHost, aAnswers); matched {
-				_ = r.wildcards.Set(job.host, struct{}{})
-				continue
-			}
+		aAnswers := dnsDataAAnswers(dnsdata)
+		aMatched := false
+		if len(aAnswers) > 0 {
+			aMatched, _ = r.wildcardAResolver.LookupHost(normalizedHost, aAnswers)
 		}
-		if aaaaAnswers := dnsDataAAAAAnswers(dnsdata); len(aaaaAnswers) > 0 {
-			if matched, _ := r.wildcardAAAAResolver.LookupHost(normalizedHost, aaaaAnswers); matched {
-				_ = r.wildcards.Set(job.host, struct{}{})
-			}
+		aaaaAnswers := dnsDataAAAAAnswers(dnsdata)
+		aaaaMatched := false
+		if len(aaaaAnswers) > 0 {
+			aaaaMatched, _ = r.wildcardAAAAResolver.LookupHost(normalizedHost, aaaaAnswers)
+		}
+		if isWildcardAnswer(aAnswers, aaaaAnswers, aMatched, aaaaMatched) {
+			_ = r.wildcards.Set(job.host, struct{}{})
 		}
 	}
 }
