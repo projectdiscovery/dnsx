@@ -252,10 +252,9 @@ func (r *Runner) shouldAutoFilterHost(host string, dnsdata *retryabledns.DNSData
 			aAnswers = resolved
 		}
 	}
+	aMatched := false
 	if len(aAnswers) > 0 {
-		if matched, _ := r.wildcardAResolver.LookupHost(normalizedHost, aAnswers); matched {
-			return true
-		}
+		aMatched, _ = r.wildcardAResolver.LookupHost(normalizedHost, aAnswers)
 	}
 
 	aaaaAnswers := dnsDataAAAAAnswers(dnsdata)
@@ -267,11 +266,27 @@ func (r *Runner) shouldAutoFilterHost(host string, dnsdata *retryabledns.DNSData
 			aaaaAnswers = resolved
 		}
 	}
+	aaaaMatched := false
 	if len(aaaaAnswers) > 0 {
-		if matched, _ := r.wildcardAAAAResolver.LookupHost(normalizedHost, aaaaAnswers); matched {
-			return true
-		}
+		aaaaMatched, _ = r.wildcardAAAAResolver.LookupHost(normalizedHost, aaaaAnswers)
 	}
 
-	return false
+	return isWildcardAnswer(aAnswers, aaaaAnswers, aMatched, aaaaMatched)
+}
+
+// isWildcardAnswer combines the per-family wildcard results for one host. A host
+// is a wildcard answer only when every family it answers in matched the
+// wildcard; an address of its own in either family means the host exists, so a
+// match in the other family must not discard it.
+func isWildcardAnswer(aAnswers, aaaaAnswers []string, aMatched, aaaaMatched bool) bool {
+	switch {
+	case len(aAnswers) > 0 && len(aaaaAnswers) > 0:
+		return aMatched && aaaaMatched
+	case len(aAnswers) > 0:
+		return aMatched
+	case len(aaaaAnswers) > 0:
+		return aaaaMatched
+	default:
+		return false
+	}
 }
