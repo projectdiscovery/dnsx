@@ -178,3 +178,23 @@ func TestRunner_explicitTypeKeepsItsLabelWithAny(t *testing.T) {
 	require.Len(t, lines, 1, "the value is printed once: %v", lines)
 	require.Contains(t, lines[0], "[TXT]", "the type asked for by name keeps its label")
 }
+
+// A SOA record prints two values, its NS and its Mbox, and repeated records are
+// deduped before the values are counted, so the value count alone does not say
+// how many records the answer carried. The notice names both.
+func TestRunner_soaNoticeNamesTheRecordCount(t *testing.T) {
+	var soa []dns.RR
+	for i := 0; i < 300; i++ {
+		soa = append(soa, &dns.SOA{
+			Hdr:  dns.RR_Header{Name: "many.example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
+			Ns:   fmt.Sprintf("ns%03d.example.com.", i%150),
+			Mbox: "hostmaster.example.com.",
+		})
+	}
+	resolver := startRecordResolver(t, map[uint16][]dns.RR{dns.TypeSOA: soa})
+
+	lines, stderr, _ := runWithCapturedStderr(t, resolver, []string{"many.example.com"}, Options{SOA: true, ResponseOnly: true, Retries: 1})
+	require.Len(t, lines, maxPrintedRecords, "the values stop at the bound")
+	require.Contains(t, stderr, "SOA answer lists 300 records (151 values), showing the first 100 values",
+		"the notice carries the record count and the value count")
+}

@@ -1267,7 +1267,10 @@ func (r *Runner) worker() {
 			outputRecords(dnsData.CNAME, "CNAME")
 			outputRecords(dnsData.MX, "MX")
 			outputRecords(dnsData.NS, "NS")
-			outputRecords(sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA")
+			soaTotal := len(dnsData.GetSOARecords())
+			outputRecordsWith(sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA", func(queryType string, values []string) []string {
+				return allowance.takeRecords(domain, queryType, values, r.printsValues(), soaTotal)
+			})
 			outputRecords(dnsData.TXT, "TXT")
 			outputRecords(dnsData.SRV, "SRV")
 			outputRecords(dnsData.CAA, "CAA")
@@ -1299,7 +1302,10 @@ func (r *Runner) worker() {
 			outputRecords(dnsData.NS, "NS")
 		}
 		if r.options.SOA {
-			outputRecords(sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA")
+			soaTotal := len(dnsData.GetSOARecords())
+			outputRecordsWith(sliceutil.Dedupe(dnsData.GetSOARecords()), "SOA", func(queryType string, values []string) []string {
+				return allowance.takeRecords(domain, queryType, values, r.printsValues(), soaTotal)
+			})
 		}
 		if r.options.TXT {
 			outputRecords(dnsData.TXT, "TXT")
@@ -1322,7 +1328,7 @@ func (r *Runner) worker() {
 				allow("CNAME", lowercaseRecords(dnsData.CNAME)),
 				allow("MX", lowercaseRecords(dnsData.MX)),
 				allow("PTR", lowercaseRecords(dnsData.PTR)),
-				allow("SOA", lowercaseRecords(sliceutil.Dedupe(dnsData.GetSOARecords()))),
+				allowance.takeRecords(domain, "SOA", lowercaseRecords(sliceutil.Dedupe(dnsData.GetSOARecords())), r.printsValues(), len(dnsData.GetSOARecords())),
 				allow("NS", lowercaseRecords(dnsData.NS)),
 				allow("TXT", dnsData.TXT),
 				allow("SRV", lowercaseRecords(dnsData.SRV)),
@@ -1363,6 +1369,18 @@ func truncationNotice(domain, queryType string, listed, printed int, printsValue
 		return ""
 	}
 	return fmt.Sprintf("%s: %s answer lists %d values, showing the first %d", domain, queryType, listed, printed)
+}
+
+// recordTruncationNotice says how many records the answer listed and how many
+// values they produced when only the first few values are printed. A SOA record
+// prints two values, its NS and its Mbox, and repeated values are deduped before
+// they are counted, so the value count alone does not say how many records the
+// answer carried.
+func recordTruncationNotice(domain, queryType string, records, values, printed int, printsValues bool) string {
+	if !printsValues || values <= printed {
+		return ""
+	}
+	return fmt.Sprintf("%s: %s answer lists %d records (%d values), showing the first %d values", domain, queryType, records, values, printed)
 }
 
 // lookupASN asks the ASN service about one address or ASN, with a client built
@@ -1472,6 +1490,22 @@ func (a *recordAllowance) take(domain, queryType string, records []string, print
 		records = records[:maxPrintedRecords]
 	}
 	return records
+}
+
+// takeRecords is take for a type whose printed values are not one per record: it
+// names the record count as well as the value count when it cuts the list.
+func (a *recordAllowance) takeRecords(domain, queryType string, values []string, printsValues bool, recordCount int) []string {
+	if (*a)[queryType] {
+		return nil
+	}
+	(*a)[queryType] = true
+	if len(values) > maxPrintedRecords {
+		if notice := recordTruncationNotice(domain, queryType, recordCount, len(values), maxPrintedRecords, printsValues); notice != "" {
+			gologger.Info().Msg(notice)
+		}
+		values = values[:maxPrintedRecords]
+	}
+	return values
 }
 
 // printRecordType prints the records of one type, bounding the lines it prints
