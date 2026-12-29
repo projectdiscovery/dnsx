@@ -63,7 +63,14 @@ type AsnResponse struct {
 }
 
 func (o *AsnResponse) String() string {
-	return fmt.Sprintf("[%v, %v, %v]", o.AsNumber, o.AsName, o.AsCountry)
+	details := fmt.Sprintf("[%v, %v, %v]", o.AsNumber, o.AsName, o.AsCountry)
+	// The counts are set only when the answer was cut, so an ordinary host keeps
+	// the output it had while a partial enrichment says so in text too, where
+	// -silent drops the notice.
+	if o.AsAddressesTotal > 0 {
+		details += fmt.Sprintf(" [%d of %d addresses]", o.AsAddressesLookedUp, o.AsAddressesTotal)
+	}
+	return details
 }
 
 type MarshalOption func(d *ResponseData)
