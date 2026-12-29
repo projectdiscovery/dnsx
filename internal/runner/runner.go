@@ -1161,6 +1161,10 @@ func (r *Runner) worker() {
 			if len(ips) == 0 {
 				ips, _ = r.dnsx.Lookup(domain)
 			}
+			// The total is what the answer listed, which is not the same as the
+			// lookup targets: an IP input is looked up as itself even when the
+			// answer carries no address of its own (a PTR-only answer).
+			answerAddresses := len(dnsData.A) + len(dnsData.AAAA)
 			listed := len(ips)
 			if listed > maxASNLookups {
 				gologger.Info().Msgf("%s: answer lists %d addresses, looking up the first %d", domain, listed, maxASNLookups)
@@ -1191,7 +1195,7 @@ func (r *Runner) worker() {
 				// was made from part of the answer. An ordinary host keeps the
 				// output it had.
 				if listed > len(ips) {
-					dnsData.ASN.AsAddressesTotal = listed
+					dnsData.ASN.AsAddressesTotal = answerAddresses
 					dnsData.ASN.AsAddressesLookedUp = len(ips)
 				}
 				dnsData.ASN.AsRange = uniqueCIDRs(cidrs)

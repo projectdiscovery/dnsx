@@ -163,3 +163,36 @@ func TestRunner_leavesASNCountsOffAnAnswerUnderTheBound(t *testing.T) {
 	require.NotContains(t, asn, "as-addresses-total", "a whole answer says nothing about a bound")
 	require.NotContains(t, asn, "as-addresses-looked-up")
 }
+
+// An IP input is looked up as itself, but the answer of a PTR-only lookup lists
+// no address: the counts describe the answer, so they stay off, and the
+// enrichment still happens from the input address.
+func TestRunner_asnCountsDescribeTheAnswerNotTheInputAddress(t *testing.T) {
+	var lookedUp atomic.Value
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lookedUp.Store(r.URL.Query().Get("ip"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"input":"93.184.216.1","as_number":"AS15133","as_name":"EDGECAST","as_country":"US","as_range":["93.184.216.0/24"]}]`))
+	}))
+	defer api.Close()
+
+	t.Setenv("SERVER_URL", api.URL)
+	key := asnmap.PDCPApiKey
+	asnmap.PDCPApiKey = "00000000-0000-0000-0000-000000000000"
+	t.Cleanup(func() { asnmap.PDCPApiKey = key })
+
+	resolver := startASNResolver(t, map[uint16][]dns.RR{dns.TypePTR: {
+		&dns.PTR{Hdr: dns.RR_Header{Name: "1.216.184.93.in-addr.arpa.", Rrtype: dns.TypePTR, Class: dns.ClassINET, Ttl: 60}, Ptr: "host.example.com."},
+	}})
+
+	lines, _, _ := runWithCapturedStderr(t, resolver, []string{"93.184.216.1"}, Options{PTR: true, ASN: true, JSON: true, Silent: true, Retries: 1})
+	require.NotEmpty(t, lines)
+
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &entry))
+	asn, ok := entry["asn"].(map[string]any)
+	require.True(t, ok, "the result carries the ASN object: %s", lines[0])
+	require.Contains(t, asn, "as-number", "the input address was looked up")
+	require.NotContains(t, asn, "as-addresses-total", "a PTR-only answer lists no address")
+	require.NotContains(t, asn, "as-addresses-looked-up")
+}
