@@ -86,6 +86,15 @@ func (d *DNSX) cdnHosts() map[string][]string {
 	return d.hosts
 }
 
+// CdnCheckNeedsLookup reports whether CdnCheck will issue a DNS A query for domain.
+func (d *DNSX) CdnCheckNeedsLookup(domain string) bool {
+	if d.cdn == nil || iputil.IsIP(domain) {
+		return false
+	}
+	_, ok := d.cdnHosts()[normalizeHost(domain)]
+	return !ok
+}
+
 // CdnCheck verifies if the given ip is part of Cdn ranges. The addresses are
 // resolved with the client's own resolvers (BaseResolvers, Proxy, Timeout)
 // like every other lookup of this package: net.LookupIP always uses the system

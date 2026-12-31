@@ -1031,6 +1031,17 @@ func (r *Runner) recordWorkerError(err error) {
 	r.workerErrOnce.Do(func() { r.workerErr = err })
 }
 
+func (r *Runner) takeTokens(n int) {
+	if n <= 0 {
+		return
+	}
+	r.limiterMu.Lock()
+	for i := 0; i < n; i++ {
+		r.limiter.Take()
+	}
+	r.limiterMu.Unlock()
+}
+
 func (r *Runner) worker() {
 	defer r.wgresolveworkers.Done()
 	// the host this worker is looking up, released when it is done with it
@@ -1042,11 +1053,7 @@ func (r *Runner) worker() {
 		domain = inputHost(domain)
 		// one DNS request is sent for each question type. The lock keeps the workers from
 		// each collecting a part of their tokens and then sending all at the same time
-		r.limiterMu.Lock()
-		for range r.dnsx.QuestionTypesFor(domain) {
-			r.limiter.Take()
-		}
-		r.limiterMu.Unlock()
+		r.takeTokens(len(r.dnsx.QuestionTypesFor(domain)))
 		dnsData := dnsx.ResponseData{}
 		// Ignoring errors as partial results are still good
 		queryStart := time.Now()
@@ -1139,6 +1146,9 @@ func (r *Runner) worker() {
 				}
 			} else {
 				// fall back to a fresh lookup when the response lacks A/AAAA/CNAME records
+				if r.dnsx.CdnCheckNeedsLookup(domain) {
+					r.takeTokens(1)
+				}
 				var cdnErr error
 				dnsData.IsCDNIP, dnsData.CDNName, cdnErr = r.dnsx.CdnCheck(domain)
 				if cdnErr != nil {
@@ -1153,6 +1163,8 @@ func (r *Runner) worker() {
 			results := []*asnmap.Response{}
 			ips := asnLookupTargets(domain, dnsData.A, dnsData.AAAA)
 			if len(ips) == 0 {
+				// Lookup resolves both A and AAAA for non-IP hosts.
+				r.takeTokens(2)
 				ips, _ = r.dnsx.Lookup(domain)
 			}
 			client, clientErr := r.asnLookupClient()
