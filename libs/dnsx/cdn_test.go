@@ -320,3 +320,19 @@ func TestCdnCheckParsesHostsFileOnce(t *testing.T) {
 	require.Equal(t, "fastly", name)
 	require.Equal(t, 1, parseCalls, "the hosts file is parsed once per client while unchanged")
 }
+
+func TestCdnCheckNeedsLookup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	require.NoError(t, os.WriteFile(path, []byte("151.101.1.1 cached.example.com\n"), 0644))
+	useHostsPath(t, path)
+
+	noCDN := &DNSX{}
+	require.False(t, noCDN.CdnCheckNeedsLookup("example.com"), "nil cdn client skips lookup")
+
+	d := &DNSX{cdn: cdncheck.New()}
+	require.False(t, d.CdnCheckNeedsLookup("151.101.1.1"), "IPv4 literal needs no lookup")
+	require.False(t, d.CdnCheckNeedsLookup("2001:db8::1"), "IPv6 literal needs no lookup")
+	require.False(t, d.CdnCheckNeedsLookup("cached.example.com"), "hosts file match needs no lookup")
+	require.False(t, d.CdnCheckNeedsLookup("CACHED.EXAMPLE.COM."), "hosts file match is normalized")
+	require.True(t, d.CdnCheckNeedsLookup("uncached.example.com"), "regular domain needs A lookup")
+}
