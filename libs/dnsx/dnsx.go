@@ -157,14 +157,19 @@ func (d *DNSX) QueryOne(hostname string) (*retryabledns.DNSData, error) {
 	return d.dnsClient.Query(hostname, d.Options.QuestionTypes[0])
 }
 
-// QuestionTypesFor returns the question types QueryMultiple sends for the hostname
+// QuestionTypesFor returns the question types QueryMultiple sends for the hostname.
+// When QueryAll is enabled, IP inputs receive TypePTR only if Options.QuestionTypes
+// includes TypePTR (returning nil otherwise), and non-IP inputs omit TypePTR.
 func (d *DNSX) QuestionTypesFor(hostname string) []uint16 {
 	if !d.Options.QueryAll {
 		return d.Options.QuestionTypes
 	}
 	// Omit PTR queries unless the input is an IP address to decrease execution time, as PTR queries can lead to timeouts.
 	if iputil.IsIP(hostname) {
-		return []uint16{miekgdns.TypePTR}
+		if sliceutil.Contains(d.Options.QuestionTypes, miekgdns.TypePTR) {
+			return []uint16{miekgdns.TypePTR}
+		}
+		return nil
 	}
 	return sliceutil.PruneEqual(d.Options.QuestionTypes, miekgdns.TypePTR)
 }

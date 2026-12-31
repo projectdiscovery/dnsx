@@ -1040,33 +1040,49 @@ func (r *Runner) worker() {
 		r.releaseHost(held)
 		held = domain
 		domain = inputHost(domain)
-		// one DNS request is sent for each question type. The lock keeps the workers from
-		// each collecting a part of their tokens and then sending all at the same time
-		r.limiterMu.Lock()
-		for range r.dnsx.QuestionTypesFor(domain) {
-			r.limiter.Take()
-		}
-		r.limiterMu.Unlock()
+		questionTypes := r.dnsx.QuestionTypesFor(domain)
 		dnsData := dnsx.ResponseData{}
-		// Ignoring errors as partial results are still good
-		queryStart := time.Now()
-		var queryErr error
-		dnsData.DNSData, queryErr = r.dnsx.QueryMultiple(domain)
-		dnsData.QueryTime = time.Since(queryStart).Round(time.Millisecond).String()
-		if queryErr != nil {
-			gologger.Debug().Msgf("query error for %s: %v", domain, queryErr)
-		}
-		// Just skipping nil responses (in case of critical errors)
-		if dnsData.DNSData == nil {
-			r.droppedDomains.Add(1)
-			gologger.Debug().Msgf("no response for %s (query err: %v)", domain, queryErr)
-			continue
-		}
+		if len(questionTypes) == 0 {
+			// No DNS question types apply to this host (for example, an IP
+			// input under -all with -exclude-type ptr). Skip the lookup without
+			// counting it as a failed resolution; only continue when AXFR, CDN,
+			// or ASN enrichment can still produce output for this host.
+			hasEnrichment := r.options.OutputCDN || r.options.ASN || (r.options.AXFR && !iputil.IsIP(domain))
+			if r.options.hasRCodes || (r.options.Raw && !r.options.JSON && r.options.OutputTemplate == "") || r.options.WildcardDomain != "" || !hasEnrichment {
+				continue
+			}
+			dnsData.DNSData = &retryabledns.DNSData{
+				Host:      domain,
+				Timestamp: time.Now(),
+			}
+		} else {
+			// one DNS request is sent for each question type. The lock keeps the workers from
+			// each collecting a part of their tokens and then sending all at the same time
+			r.limiterMu.Lock()
+			for range questionTypes {
+				r.limiter.Take()
+			}
+			r.limiterMu.Unlock()
+			// Ignoring errors as partial results are still good
+			queryStart := time.Now()
+			var queryErr error
+			dnsData.DNSData, queryErr = r.dnsx.QueryMultiple(domain)
+			dnsData.QueryTime = time.Since(queryStart).Round(time.Millisecond).String()
+			if queryErr != nil {
+				gologger.Debug().Msgf("query error for %s: %v", domain, queryErr)
+			}
+			// Just skipping nil responses (in case of critical errors)
+			if dnsData.DNSData == nil {
+				r.droppedDomains.Add(1)
+				gologger.Debug().Msgf("no response for %s (query err: %v)", domain, queryErr)
+				continue
+			}
 
-		if dnsData.Host == "" || dnsData.Timestamp.IsZero() {
-			r.droppedDomains.Add(1)
-			gologger.Debug().Msgf("incomplete response for %s (all retries exhausted)", domain)
-			continue
+			if dnsData.Host == "" || dnsData.Timestamp.IsZero() {
+				r.droppedDomains.Add(1)
+				gologger.Debug().Msgf("incomplete response for %s (all retries exhausted)", domain)
+				continue
+			}
 		}
 
 		failedLookup := r.isFailedLookup(&dnsData)
@@ -1096,7 +1112,7 @@ func (r *Runner) worker() {
 			dnsData.Raw = ""
 		}
 
-		if r.options.Trace {
+		if r.options.Trace && len(questionTypes) > 0 {
 			dnsData.TraceData, _ = r.dnsx.Trace(domain)
 			if dnsData.TraceData != nil {
 				for _, data := range dnsData.TraceData.DNSData {
@@ -1112,7 +1128,7 @@ func (r *Runner) worker() {
 		}
 
 		hasAxfrData := false
-		if r.options.AXFR {
+		if r.options.AXFR && (len(questionTypes) > 0 || !iputil.IsIP(domain)) {
 			axfrData, _ := r.dnsx.AXFR(domain)
 			if axfrData != nil {
 				dnsData.AXFRData = axfrData
@@ -1177,6 +1193,9 @@ func (r *Runner) worker() {
 				}
 				dnsData.ASN.AsRange = uniqueCIDRs(cidrs)
 			}
+		}
+		if len(questionTypes) == 0 && !hasAxfrData && !dnsData.IsCDNIP && dnsData.ASN == nil {
+			continue
 		}
 		if r.options.AutoWildcard && r.shouldAutoFilterHost(domain, dnsData.DNSData) {
 			continue
