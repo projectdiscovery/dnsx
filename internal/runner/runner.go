@@ -54,6 +54,7 @@ type Runner struct {
 	wildcardAAdapter     *wildcardLookupAdapter
 	wildcardAAAAAdapter  *wildcardLookupAdapter
 	wildcardDomains      *sliceutil.SyncSlice[string]
+	wildcardDomainMu     sync.Mutex
 	wildcardDomainSet    *mapsutil.SyncLockMap[string, struct{}]
 	wildcards            *mapsutil.SyncLockMap[string, struct{}]
 	limiter              *ratelimit.Limiter
