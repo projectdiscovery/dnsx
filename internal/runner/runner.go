@@ -639,14 +639,21 @@ func (r *Runner) forEachASN(value string, yield func(string) error) error {
 
 // forEachCIDRIP iterates every address in cidr synchronously without spawning
 // an uncancellable producer goroutine (mapcidr.IPAddressesAsStream has no stop channel).
+// Uses net.ParseCIDR to preserve syntax accepted by iputil.IsCIDR (e.g. /032)
+// and Unmap() so IPv4-mapped IPv6 prefixes format as plain IPv4 addresses.
 func forEachCIDRIP(cidr string, yield func(string) error) error {
-	prefix, err := netip.ParsePrefix(cidr)
+	_, ipnet, err := net.ParseCIDR(cidr)
 	if err != nil {
 		return err
 	}
-	prefix = prefix.Masked()
-	for addr := prefix.Addr(); prefix.Contains(addr); addr = addr.Next() {
-		if err := yield(addr.String()); err != nil {
+	addr, ok := netip.AddrFromSlice(ipnet.IP)
+	if !ok {
+		return fmt.Errorf("invalid CIDR IP %q", cidr)
+	}
+	ones, _ := ipnet.Mask.Size()
+	prefix := netip.PrefixFrom(addr, ones).Masked()
+	for cur := prefix.Addr(); prefix.Contains(cur); cur = cur.Next() {
+		if err := yield(cur.Unmap().String()); err != nil {
 			return err
 		}
 	}

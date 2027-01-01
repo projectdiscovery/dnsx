@@ -83,4 +83,18 @@ func TestForEachCIDRBoundaries(t *testing.T) {
 		return nil
 	}))
 	require.Equal(t, []string{"192.0.2.0", "192.0.2.1", "198.51.100.0"}, asnGot)
+
+	var leadingZero []string
+	require.NoError(t, forEachCIDRIP("192.0.2.1/032", func(ip string) error {
+		leadingZero = append(leadingZero, ip)
+		return nil
+	}))
+	require.Equal(t, []string{"192.0.2.1"}, leadingZero)
+
+	var mapped []string
+	require.NoError(t, forEachCIDRIP("::ffff:192.0.2.1/128", func(ip string) error {
+		mapped = append(mapped, ip)
+		return nil
+	}))
+	require.Equal(t, []string{"192.0.2.1"}, mapped)
 }
