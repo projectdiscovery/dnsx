@@ -111,6 +111,8 @@ func (r *Runner) ensureWildcardRoot(root string) {
 	if root == "" {
 		return
 	}
+	r.wildcardDomainMu.Lock()
+	defer r.wildcardDomainMu.Unlock()
 	if _, ok := r.wildcardDomainSet.Get(root); ok {
 		return
 	}

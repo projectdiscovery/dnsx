@@ -11,6 +11,8 @@ import (
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
 	"github.com/projectdiscovery/ratelimit"
+	mapsutil "github.com/projectdiscovery/utils/maps"
+	sliceutil "github.com/projectdiscovery/utils/slice"
 	"github.com/stretchr/testify/require"
 )
 
@@ -92,4 +94,25 @@ func TestWildcardProbeMissingName(t *testing.T) {
 	answers, err := adapter.lookup("cv9k2m8d0s4c73a1b2g0.example.test")
 	require.NoError(t, err)
 	require.Empty(t, answers)
+}
+
+func TestEnsureWildcardRootConcurrentNoDuplicates(t *testing.T) {
+	r := &Runner{
+		wildcardDomains:   sliceutil.NewSyncSlice[string](),
+		wildcardDomainSet: mapsutil.NewSyncLockMap[string, struct{}](),
+	}
+	const workers = 32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			r.ensureWildcardRoot("example.test")
+		}()
+	}
+	close(start)
+	wg.Wait()
+	require.Equal(t, 1, r.wildcardDomains.Len())
 }
