@@ -9,6 +9,7 @@ import (
 	"io"
 	"iter"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -293,22 +294,18 @@ func (r *Runner) InputWorkerStream() (err error) {
 		case item == "":
 			continue
 		case iputil.IsCIDR(item):
-			hostsC, err := r.iterCIDR(item)
-			if err != nil {
-				gologger.Warning().Msgf("Could not expand CIDR '%s': %s\n", item, err)
-				continue
-			}
-			for host := range hostsC {
+			if err := r.forEachCIDR(item, func(host string) error {
 				r.workerchan <- host
+				return nil
+			}); err != nil {
+				gologger.Warning().Msgf("Could not expand CIDR '%s': %s\n", item, err)
 			}
 		case asn.IsASN(item):
-			hostsC, err := r.iterASN(item)
-			if err != nil {
-				gologger.Warning().Msgf("Could not expand ASN '%s': %s\n", item, err)
-				continue
-			}
-			for host := range hostsC {
+			if err := r.forEachASN(item, func(host string) error {
 				r.workerchan <- host
+				return nil
+			}); err != nil {
+				gologger.Warning().Msgf("Could not expand ASN '%s': %s\n", item, err)
 			}
 		default:
 			r.workerchan <- item
@@ -487,25 +484,31 @@ func (r *Runner) prepareInput() (retErr error) {
 				}
 			}
 		case iputil.IsCIDR(item):
-			hostC, err := r.iterCIDR(item)
-			if err != nil {
+			if err := r.forEachCIDR(item, func(host string) error {
+				added, err := r.addHostToHMap(host)
+				if err != nil {
+					return err
+				}
+				if added {
+					numHosts++
+				}
+				return nil
+			}); err != nil {
 				return err
 			}
-			count, err := r.addHostsToHMapFromChan(hostC)
-			if err != nil {
-				return err
-			}
-			numHosts += count
 		case asn.IsASN(item):
-			hostC, err := r.iterASN(item)
-			if err != nil {
+			if err := r.forEachASN(item, func(host string) error {
+				added, err := r.addHostToHMap(host)
+				if err != nil {
+					return err
+				}
+				if added {
+					numHosts++
+				}
+				return nil
+			}); err != nil {
 				return err
 			}
-			count, err := r.addHostsToHMapFromChan(hostC)
-			if err != nil {
-				return err
-			}
-			numHosts += count
 		default:
 			added, err := r.addHostToHMap(item)
 			if err != nil {
@@ -606,21 +609,21 @@ func (r *Runner) asnWithinLimit(asnName string, cidrs []*net.IPNet) error {
 	return nil
 }
 
-func (r *Runner) iterCIDR(cidr string) (chan string, error) {
+func (r *Runner) forEachCIDR(cidr string, yield func(string) error) error {
 	if err := r.cidrWithinLimit(cidr); err != nil {
-		return nil, err
+		return err
 	}
-	return mapcidr.IPAddressesAsStream(cidr)
+	return forEachCIDRIP(cidr, yield)
 }
 
-func (r *Runner) iterASN(value string) (chan string, error) {
+func (r *Runner) forEachASN(value string, yield func(string) error) error {
 	data, err := r.lookupASN(value)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	cidrs, err := asnmap.GetCIDR(data)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	ipv4 := make([]*net.IPNet, 0, len(cidrs))
 	for _, cidr := range cidrs {
@@ -629,26 +632,37 @@ func (r *Runner) iterASN(value string) (chan string, error) {
 		}
 	}
 	if err := r.asnWithinLimit(value, ipv4); err != nil {
-		return nil, err
+		return err
 	}
-	return streamIPNets(ipv4), nil
+	return forEachIPNetIP(ipv4, yield)
 }
 
-func streamIPNets(cidrs []*net.IPNet) chan string {
-	out := make(chan string)
-	go func() {
-		defer close(out)
-		for _, cidr := range cidrs {
-			ips, err := mapcidr.IPAddressesAsStream(cidr.String())
-			if err != nil {
-				continue
-			}
-			for ip := range ips {
-				out <- ip
-			}
+// forEachCIDRIP iterates every address in cidr synchronously without spawning
+// an uncancellable producer goroutine (mapcidr.IPAddressesAsStream has no stop channel).
+func forEachCIDRIP(cidr string, yield func(string) error) error {
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return err
+	}
+	prefix = prefix.Masked()
+	for addr := prefix.Addr(); prefix.Contains(addr); addr = addr.Next() {
+		if err := yield(addr.String()); err != nil {
+			return err
 		}
-	}()
-	return out
+	}
+	return nil
+}
+
+func forEachIPNetIP(cidrs []*net.IPNet, yield func(string) error) error {
+	for _, cidr := range cidrs {
+		if cidr == nil {
+			continue
+		}
+		if err := forEachCIDRIP(cidr.String(), yield); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addHostToHMap inserts a single host into the hybrid map, deduplicating, and
@@ -667,19 +681,6 @@ func (r *Runner) addHostToHMap(host string) (bool, error) {
 		return false, fmt.Errorf("store host %s: %w", host, err)
 	}
 	return true, nil
-}
-
-func (r *Runner) addHostsToHMapFromChan(hosts chan string) (numHosts int, err error) {
-	for host := range hosts {
-		added, err := r.addHostToHMap(host)
-		if err != nil {
-			return numHosts, err
-		}
-		if added {
-			numHosts++
-		}
-	}
-	return numHosts, nil
 }
 
 // inputLineOptions drop blank lines, which are not hosts, domains or words.
